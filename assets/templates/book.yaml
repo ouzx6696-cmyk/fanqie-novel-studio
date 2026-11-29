@@ -1,0 +1,15 @@
+# 作品元信息配置（可选）
+# 建议存放路径：作品根目录/book.yaml
+# 说明：novel.py 与 HTML 可视化工作台可自动读取本配置作为默认参数；命令行显式传参始终优先。
+
+title: 作品名称
+genre: 题材分类（如：玄幻快爽 / 都市脑洞 / 稳推悬疑）
+rhythm: fast # fast（快爽）| steady（稳推）| slow（慢燃）| layered（叠档）
+perspective: 第三人称限制视角
+chapters_dir: 正文
+target_chapter_words: 2200
+daily_target: 4000
+published_chapter: 0
+total_volumes: 3
+status: 连载中 # 筹备中 | 试写中 | 连载中 | 精修中 | 已完本
+notes: 仅记录作品基础元信息；锁定事实与核心卖点请保存在 设定/作品设定.md
