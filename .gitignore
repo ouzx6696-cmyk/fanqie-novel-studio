@@ -1,0 +1,31 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.venv/
+venv/
+env/
+
+# 环境与密钥
+.env
+.env.*
+!.env.example
+
+# 本地工具与 IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# 操作系统
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# WorkBuddy 本地工作状态
+.workbuddy/
+
+# 本地创作产物（稿件、导出、缓存）
+output/
+*.tmp

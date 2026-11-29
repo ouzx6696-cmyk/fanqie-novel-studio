@@ -1,0 +1,8 @@
+interface:
+  display_name: "番茄小说工作室"
+  short_description: "专业中文网文创作、卷幕章规划、去AI腔精修与长篇续写"
+  default_prompt: "使用 $fanqie-novel-studio 帮我构思、创作或编辑小说，已有作品按其事实和声音自然接续。"
+  icon_small: "./assets/icon.svg"
+  icon_large: "./assets/icon.svg"
+policy:
+  allow_implicit_invocation: true
