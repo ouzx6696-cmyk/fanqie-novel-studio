@@ -1,4 +1,4 @@
-# 番茄小说工作室（Fanqie Novel Studio · v2.0.0）
+# 番茄小说工作室（Fanqie Novel Studio · v2.1.0）
 
 专业中文网文创作、长篇精修与编辑工作台，面向番茄小说生态（擅长快爽，同时完整支持稳推、慢燃、叠档与多视角长篇）。项目由 **渐进式披露 AI Agent Skill 知识库**、**零依赖 Python CLI 机械门禁工具**、**17 份按需创作模板** 与 **零依赖单文件 HTML 可视化编辑台** 四部分构成。
 
@@ -9,7 +9,7 @@
 | 维度 | 核心能力 | 入口 |
 |---|---|---|
 | **AI 创作与编辑 Skill** | 遵循「理解→判断→转化→辨别」，覆盖创作基因、卷—幕—章三级结构、黄金三章、一/二阶去 AI 腔、四拍快爽反杀、反表层模仿机制迁移与三轮长篇精修 | [SKILL.md](SKILL.md) |
-| **零依赖 CLI 门禁工具** | 10 个只读优先子命令：双口径字数、高密叹号/文字墙/AI 腔线索、跨章接缝微倒带、人物自称漂移、溢出旧章号清零、发布包一致核验与 JSON 快照导出 | [scripts/novel.py](scripts/novel.py) |
+| **零依赖 CLI 门禁工具** | 11 个只读优先子命令：双口径字数、高密叹号/文字墙/AI 腔与句长节奏均质线索、跨章接缝微倒带、对话级声线漂移、134 维 `style-drift` 文风偏移、连载/完本双模式溢出审计、发布包一致核验与 JSON 快照导出 | [scripts/novel.py](scripts/novel.py) |
 | **单文件 HTML 工作台** | 纯白现代轻量编辑部界面，双击离线即开；内置 5 大核心视图（全景路线图 / 质检仪表盘 / 三级大纲与记忆 / 技法与范例检索 / 双稿盲评与六维评分） | [index.html](index.html) |
 | **系统架构与优化蓝图** | 完整阐述 Skill 三层架构、长篇全链路工作流、三端规则同源矩阵与全量优化落地账本 | [ARCHITECTURE.md](ARCHITECTURE.md) · [OPTIMIZATION_PLAN.md](OPTIMIZATION_PLAN.md) |
 
@@ -26,7 +26,7 @@
 - 点击顶栏 **「载入作品目录」** 选择本地小说文件夹，实时解析 UTF-8 / GB18030 正文、大纲、热账与伏笔；
 - 或点击侧栏 **「导入 JSON 快照」** 载入 `novel.py report` 生成的结构化报告。
 
-### 3. 运行 Python CLI 辅助工具（Python 3.10+，零第三方依赖）
+### 3. 运行 Python CLI 辅助工具（Python 3.10+，零第三方依赖；Windows 下请用 `python` 或实际解释器路径）
 ```bash
 # 按需初始化新书目录（minimal 极简试写 / standard 标准长篇，绝不覆盖已有文件）
 python3 scripts/novel.py -C 我的小说 init --profile standard --title 书名 --rhythm fast
@@ -34,17 +34,22 @@ python3 scripts/novel.py -C 我的小说 init --profile standard --title 书名 
 # 双口径字数统计与存稿续航推演（纯汉字 + 番茄口径估算）
 python3 scripts/novel.py -C 我的小说 stats --published C020 --daily 4000
 
-# 增强机械质检（含高密叹号、竖屏文字墙、二阶AI腔、伪钩子与节奏自适应对话比）
+# 增强机械质检（含高密叹号、竖屏文字墙、二阶AI腔、句长均质、伪钩子与节奏自适应对话比）
 python3 scripts/novel.py -C 我的小说 qa --brief --rhythm fast
 
-# 跨章接缝微倒带扫描 & 人物专属自称漂移核查
+# 跨章接缝微倒带扫描 & 人物专属自称漂移核查 & 134维文风漂移监测
 python3 scripts/novel.py -C 我的小说 seam-check
 python3 scripts/novel.py -C 我的小说 check-voice
+python3 scripts/novel.py -C 我的小说 style-drift
 
-# 合章/拆章后清零溢出旧章号 & 发布包 100% 一致性门禁
+# 可选联动 author-persona-skill：在彼端执行 aps.py export-pack <out_dir>/style_profile.json --format fanqie --out-dir 我的小说
+# 将自动生成 设定/风格.md、参考/借用.md 与 设定/style_gate.json 供 style-drift 自动读取
+
+# 连载期（默认跳过大纲/伏笔未来计划）与完本全量溢出审计 & 发布包 100% 一致性门禁
 python3 scripts/novel.py -C 我的小说 audit-refs
+python3 scripts/novel.py -C 我的小说 audit-refs --mode complete
 python3 scripts/novel.py -C 我的小说 export --out 导出/成稿.txt
-python3 scripts/novel.py -C 我的小说 verify-pack --exported 导出/成稿.txt
+python3 scripts/novel.py -C 我的小说 verify-pack --exported 导出/成稿.txt --check-style
 
 # 导出 v2 结构化快照供 HTML 工作台载入
 python3 scripts/novel.py -C 我的小说 report --out 导出/workbench-report.json

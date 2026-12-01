@@ -12,4 +12,5 @@ daily_target: 4000
 published_chapter: 0
 total_volumes: 3
 status: 连载中 # 筹备中 | 试写中 | 连载中 | 精修中 | 已完本
+# style_gate: 设定/style_gate.json
 notes: 仅记录作品基础元信息；锁定事实与核心卖点请保存在 设定/作品设定.md

@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import argparse
+from collections import Counter
 import datetime as _dt
 import json
+import math
 import re
 import sys
 from pathlib import Path
@@ -24,16 +26,34 @@ CHAPTER = re.compile(
     re.I,
 )
 TITLE = re.compile(
-    rf'^\s*(?:#{{1,6}}\s*)?(?:C\d{{1,5}}(?!\d)|第\s*[{CN_NUM_CHARS}0-9]+\s*[章节回])\s*[:：、.\-]?\s*(.*)$',
+    rf'^\s*(?:#{{1,6}}\s*(?:C\d{{1,5}}(?!\d)|第\s*[{CN_NUM_CHARS}0-9]+\s*[章节回])\s*[:：、.\-]?\s*(.*)|'
+    rf'(?:C\d{{1,5}}(?!\d)|第\s*[{CN_NUM_CHARS}0-9]+\s*[章节回])(?:\s*[:：、.\-]\s*|\s+|$)\s*(.*))$',
     re.I,
 )
 CHAPTER_REF = re.compile(
-    rf'(?<![A-Za-z0-9_])C(\d{{1,5}})(?!\d)|第\s*(\d{{1,5}}|[{CN_NUM_CHARS}]+)\s*[章节回]',
+    rf'(?<![A-Za-z0-9_\u4e00-\u9fff])C(\d{{1,5}})(?!\d)|第\s*(\d{{1,5}}|[{CN_NUM_CHARS}]+)\s*[章回]',
     re.I,
 )
 SENTENCE_END = re.compile(r'[。！？…]')
 SENTENCE_SPLIT = re.compile(r'(?<=[。！？…\n])')
+_PROSE_SENT_SPLIT_RE = re.compile(r'[。！？!?]+[”」』"\'’]*|\n+')
+_SEAM_SENT_SPLIT_RE = re.compile(r'[。！？…!?]+[”」』"\'’]*|\n+')
+_PROSE_SENT_CONTENT_RE = re.compile(r'[\u4e00-\u9fff\u3400-\u4dbfA-Za-z0-9]')
 QUOTES = re.compile(r'“[^”\n]*”|「[^」\n]*」|『[^』\n]*』|"[^"\n]*"')
+_INNER_DIALOGUE_PUNC = re.compile(r'[，。！？、；：…—,.!?;:]')
+_DIALOGUE_TAG_ADJ_RE = re.compile(
+    r'(?:说道|问道|答道|喝道|冷笑道|笑道|低声道|沉声道|淡淡道|轻声道|冷声道|厉声道|喃喃道|怒道|叹道|叫道|喊道|开口|接话|打断|回道|嘀咕|嘱咐|叮嘱|反问|追问|质问|说|问|答|喊|叫|道)[：:\s]*$'
+)
+_NON_SPEAKER_WORDS = frozenset({
+    '他', '她', '它', '我', '你', '咱', '这', '那', '谁', '自己', '对方', '那人', '这人', '众人', '几人', '旁人', '两人',
+    '冷笑', '微笑', '轻笑', '苦笑', '嗤笑', '冷哼', '皱眉', '叹气', '叹息', '挑眉', '点头', '摇头',
+    '低声', '沉声', '冷声', '轻声', '厉声', '淡淡', '缓缓', '漫不经心', '面无表情',
+    '开口', '说道', '问道', '答道', '喝道', '喊道', '叫道', '笑骂', '嘀咕', '嘱咐', '叮嘱', '打断', '接话', '反问', '追问', '质问', '说', '问', '答', '道', '喊', '叫', '哼',
+})
+_SPEAKER_ATTR_RE = re.compile(
+    r'([\u4e00-\u9fff]{2,6}?)\s*(?:冷笑|微笑|轻笑|苦笑|嗤笑|冷哼|皱眉|叹气|叹息|挑眉|点头|摇头|低声|沉声|冷声|轻声|厉声|淡淡|缓缓|漫不经心|面无表情)?\s*'
+    r'(?:地)?\s*(?:开口|说道|问道|答道|喝道|喊道|叫道|笑骂|嘀咕|嘱咐|叮嘱|打断|接话|反问|追问|质问|说|问|答|道|喊|叫|哼)[：:，,\s]*$'
+)
 RESIDUE = re.compile(
     r'<!--|^\s*(?:```|~~~)|\b(?:TODO|TBD|FIXME)\b|【\s*(?:待补|待写|待续|待修改|施工|占位)[^】]*】|\[\s*(?:待补|待写|占位)[^\]]*\]',
     re.I,
@@ -62,6 +82,11 @@ AI_CLICHE = (
     '茶已经凉了',
     '寒潭波澜',
     '坚冰悄然融化',
+    '深吸一口气',
+    '心中五味杂陈',
+    '眼神闪烁着复杂的光芒',
+    '不禁陷入了沉思',
+    '一时间竟不知该如何开口',
 )
 PSEUDO_HOOK = (
     '风暴即将拉开序幕',
@@ -75,6 +100,7 @@ BOLD = re.compile(r'\*\*[^*\n]+\*\*|__[^_\n]+__')
 
 WALL_OF_TEXT_LIMIT = 180
 EXCL_HIGH_LIMIT = 12.0
+FAST_DIALOGUE_MAX_PCT = 50.0
 SEAM_OVERLAP_THRESHOLD = 0.30
 SEAM_MIN_SHARED_BIGRAMS = 4
 VALID_RHYTHMS = ('fast', 'steady', 'slow', 'layered')
@@ -164,14 +190,36 @@ def load_book_config(book: Path) -> dict[str, Any]:
             continue
         if val and val[0] in ('"', "'") and len(val) >= 2:
             quote = val[0]
-            end = val.find(quote, 1)
-            val = val[1:end] if end != -1 else val[1:]
+            if quote == '"':
+                chars_out: list[str] = []
+                idx_q = 1
+                escaped = False
+                while idx_q < len(val):
+                    ch = val[idx_q]
+                    if escaped:
+                        chars_out.append(ch)
+                        escaped = False
+                    elif ch == '\\':
+                        escaped = True
+                    elif ch == '"':
+                        break
+                    else:
+                        chars_out.append(ch)
+                    idx_q += 1
+                val = ''.join(chars_out)
+            else:
+                end = val.find("'", 1)
+                val = val[1:end] if end != -1 else val[1:]
         else:
             if ' #' in val:
                 val = val.split(' #', 1)[0].strip()
             elif val.startswith('#'):
                 val = ''
         cfg[key] = int(val) if val.isdigit() else val
+        if key == 'published_chapter' and isinstance(cfg[key], str):
+            pm = re.fullmatch(r'C?(\d{1,5})', val, re.I)
+            if pm:
+                cfg[key] = int(pm[1])
     return cfg
 
 
@@ -242,9 +290,10 @@ def split_title(text: str) -> tuple[str, str, int]:
             m = TITLE.match(line)
             if m:
                 is_heading = stripped.startswith('#')
-                looks_like_title = len(stripped) <= 40 and not SENTENCE_END.search(stripped)
+                looks_like_title = len(stripped) <= 40 and '。' not in stripped and '……' not in stripped
                 if is_heading or looks_like_title:
-                    return m[1].strip(), '\n'.join(lines[i + 1:]), i + 2
+                    title_txt = (m.group(1) if m.group(1) is not None else (m.group(2) or '')).strip()
+                    return title_txt, '\n'.join(lines[i + 1:]), i + 2
             break
     return '', text, 1
 
@@ -260,16 +309,55 @@ def count_fanqie(text: str) -> int:
 count = count_han
 
 
+def _iter_dialogue_quotes(text: str) -> list[tuple[int, int, str]]:
+    """Extract dialogue quotes while excluding short inline concept quotes (e.g. “守夜人”)."""
+    out: list[tuple[int, int, str]] = []
+    for m in QUOTES.finditer(text):
+        inner = m.group(0)[1:-1].strip()
+        if not inner:
+            continue
+        ls = text.rfind('\n', 0, m.start()) + 1
+        le = text.find('\n', m.end())
+        if le == -1:
+            le = len(text)
+        left_inline = text[ls : m.start()].strip()
+        right_inline = text[m.end() : le].strip()
+        if len(inner) <= 5 and not _INNER_DIALOGUE_PUNC.search(inner) and left_inline and right_inline:
+            left_w = text[max(ls, m.start() - 12) : m.start()]
+            right_w = text[m.end() : min(le, m.end() + 12)]
+            if not _DIALOGUE_TAG_ADJ_RE.search(left_w) and not re.match(r'^\s*(?:他|她|它|我|你)?\s*(?:道|说|问|答)', right_w):
+                continue
+        out.append((m.start(), m.end(), m.group(0)))
+    return out
+
+
+def _split_prose_sentences(text: str) -> list[str]:
+    return [
+        s.strip()
+        for s in _PROSE_SENT_SPLIT_RE.split(text)
+        if s.strip() and _PROSE_SENT_CONTENT_RE.search(s)
+    ]
+
+
 def inspect_detailed(text: str, rhythm: str = 'fast') -> dict[str, Any]:
+    lines = text.split('\n')
     title, body, offset = split_title(text)
     size = count_han(body)
     fanqie_size = count_fanqie(body)
-    quoted = sum(count_han(m[0]) for m in QUOTES.finditer(body))
+    quoted = sum(count_han(qtext) for _, _, qtext in _iter_dialogue_quotes(body))
     quoted_pct = quoted * 100.0 / max(size, 1)
 
     hard: list[dict[str, Any]] = []
     hints: list[dict[str, Any]] = []
     long_paragraphs: list[dict[str, Any]] = []
+
+    # Check stripped title / leading lines for construction residue or bold markers too
+    for lead_no in range(1, offset):
+        lead_line = lines[lead_no - 1]
+        if RESIDUE.search(lead_line):
+            hard.append({'line': lead_no, 'type': 'residue', 'message': f'第{lead_no}行疑似施工残留'})
+        if BOLD.search(lead_line):
+            hints.append({'line': lead_no, 'type': 'bold', 'message': f'第{lead_no}行粗体标记待复核'})
 
     if not body.strip():
         hard.append({'line': offset, 'type': 'empty', 'message': '空稿'})
@@ -305,14 +393,49 @@ def inspect_detailed(text: str, rhythm: str = 'fast') -> dict[str, Any]:
             if cue in narrative_line:
                 hints.append({'line': i, 'type': 'pseudo_hook', 'message': f'第{i}行预告片式伪钩子线索（{cue}）'})
 
-    excl = (body.count('！') + body.count('!')) * 1000.0 / max(size, 1)
-    if size >= 2000 and excl == 0.0:
+    # Metronome sentence-length flatness detection (tracks starting line number)
+    sents_with_ln = [
+        (ln_no, st)
+        for ln_no, ln in enumerate(body.splitlines(), offset)
+        if ln.strip()
+        for st in _split_prose_sentences(ln)
+    ]
+    if len(sents_with_ln) >= 6:
+        slens = [len(x[1]) for x in sents_with_ln]
+        flat_hit = False
+        idx = 0
+        while idx <= len(slens) - 6:
+            win = slens[idx : idx + 6]
+            mean_w = sum(win) / 6.0
+            var_w = sum((x - mean_w) ** 2 for x in win) / 6.0
+            if all(15 <= x <= 30 for x in win) and (var_w ** 0.5) < 3.2:
+                hints.append({
+                    'line': sents_with_ln[idx][0],
+                    'type': 'rhythm_flatness',
+                    'message': f'第{sents_with_ln[idx][0]}行附近句长节奏均质（连续6句均长 {mean_w:.1f} 字低方差，防节拍器 AI 腔）',
+                })
+                flat_hit = True
+                break
+            idx += 1
+        if not flat_hit and len(slens) >= 12:
+            mean_all = sum(slens) / len(slens)
+            cv_all = ((sum((x - mean_all) ** 2 for x in slens) / len(slens)) ** 0.5) / max(mean_all, 1.0)
+            if mean_all >= 15.0 and cv_all < 0.22:
+                hints.append({
+                    'line': sents_with_ln[0][0],
+                    'type': 'rhythm_flatness',
+                    'message': f'全章句长过度均质（CV={cv_all:.2f}，缺少长短句错落起伏）',
+                })
+
+    excl_raw_count = body.count('！') + body.count('!')
+    excl_round = round(excl_raw_count * 1000.0 / max(size, 1), 1)
+    if size >= 2000 and excl_raw_count == 0:
         hints.append({'line': None, 'type': 'zero_excl', 'message': '长章零感叹号（核对是否过度压平情绪）'})
-    elif size >= 500 and excl > EXCL_HIGH_LIMIT:
+    elif size >= 500 and excl_round > EXCL_HIGH_LIMIT:
         hints.append({
             'line': None,
             'type': 'high_excl',
-            'message': f'感叹号高密（{excl:.1f}/千字，超过 {EXCL_HIGH_LIMIT:.0f}/千字复核线）',
+            'message': f'感叹号高密（{excl_round:.1f}/千字，超过 {EXCL_HIGH_LIMIT:.0f}/千字复核线）',
         })
 
     if rhythm == 'fast' and size >= 1000:
@@ -322,11 +445,11 @@ def inspect_detailed(text: str, rhythm: str = 'fast') -> dict[str, Any]:
                 'type': 'low_dialogue',
                 'message': f'快爽档纯对话占比偏低（{quoted_pct:.1f}%，核对是否滑向纯旁白战报）',
             })
-        elif quoted_pct > 55.0:
+        elif quoted_pct > FAST_DIALOGUE_MAX_PCT:
             hints.append({
                 'line': None,
                 'type': 'high_dialogue',
-                'message': f'快爽档对话占比偏高（{quoted_pct:.1f}%，核对是否缺少现场动作支撑）',
+                'message': f'快爽档对话占比偏高（{quoted_pct:.1f}%，超过 {FAST_DIALOGUE_MAX_PCT:.0f}% 复核线，核对是否缺少现场动作支撑）',
             })
 
     return {
@@ -334,7 +457,7 @@ def inspect_detailed(text: str, rhythm: str = 'fast') -> dict[str, Any]:
         'han': size,
         'fanqie': fanqie_size,
         'quoted_pct': round(quoted_pct, 1),
-        'excl_per_1k': round(excl, 1),
+        'excl_per_1k': excl_round,
         'long_paragraphs': long_paragraphs,
         'hard': hard,
         'hints': hints,
@@ -358,7 +481,7 @@ def _content_bigrams(text: str) -> set[str]:
 
 
 def _edge_sentences(body: str, take_last: bool, count_n: int = 3) -> str:
-    sents = [s.strip() for s in SENTENCE_SPLIT.split(body) if count_han(s) >= 4]
+    sents = [s.strip() for s in _SEAM_SENT_SPLIT_RE.split(body) if count_han(s) >= 4]
     picked = sents[-count_n:] if take_last else sents[:count_n]
     return ' '.join(picked)
 
@@ -396,65 +519,130 @@ def analyze_seams(chapter_texts: list[tuple[int, str]]) -> list[dict[str, Any]]:
     return issues
 
 
-def parse_locked_voice_rules(book: Path) -> list[dict[str, Any]]:
-    """Extract optional locked self-reference rules from 设定/人物.md.
+def _extract_char_aliases(name: str) -> list[str]:
+    parts = [p.strip() for p in re.split(r'[（(）)/、,，\s]+', str(name or '')) if p.strip()]
+    return [p for p in parts if len(p) >= 2 and p != '未命名角色']
 
-    Supported inline syntax in 设定/人物.md:
-      - 专属自称：本尊（禁用：本座、老子）
-    """
+
+def parse_locked_voice_rules(book: Path) -> list[dict[str, Any]]:
+    """Extract optional locked self-reference rules from 设定/人物.md and 设定/人物/*.md."""
+    candidates: list[Path] = []
+    main_char = book / '设定' / '人物.md'
+    if main_char.is_file():
+        candidates.append(main_char)
+    char_dir = book / '设定' / '人物'
+    if char_dir.is_dir():
+        for cp in sorted(char_dir.glob('*.md')):
+            if cp.is_file():
+                candidates.append(cp)
+
     rules: list[dict[str, Any]] = []
-    char_file = book / '设定' / '人物.md'
-    if not char_file.is_file():
-        return rules
-    current_char = '未命名角色'
-    for line in read(char_file).splitlines():
-        h = re.match(r'^\s*##\s+(.+)$', line)
-        if h:
-            current_char = h.group(1).strip()
-            continue
-        m = re.search(r'专属自称[：:]\s*([^\s（(]+)\s*[（(]禁用[：:]\s*([^）)]+)[）)]', line)
-        if m:
-            canonical = m.group(1).strip()
-            forbidden = [x.strip() for x in re.split(r'[、,，/\s]+', m.group(2)) if x.strip()]
-            if canonical and forbidden:
-                rules.append({'character': current_char, 'canonical': canonical, 'forbidden': forbidden})
+    seen: set[tuple[str, str, tuple[str, ...]]] = set()
+    for char_file in candidates:
+        current_char = char_file.stem if char_file.parent.name == '人物' else '未命名角色'
+        raw_doc = re.sub(r'<!--.*?-->', '', read(char_file), flags=re.S)
+        for line in raw_doc.splitlines():
+            h = re.match(r'^\s*#{1,2}\s+(.+)$', line)
+            if h:
+                heading = h.group(1).strip()
+                if heading not in ('人物档案', '角色档案', '人物姓名（别称）'):
+                    current_char = heading
+                continue
+            cleaned_line = re.sub(r'`[^`]*`', '', line)
+            m = re.search(r'专属自称[：:]\s*([^\s（(]+)\s*[（(]禁用[：:]\s*([^）)]+)[）)]', cleaned_line)
+            if m:
+                canonical = m.group(1).strip()
+                forbidden = [x.strip() for x in re.split(r'[、,，/\s]+', m.group(2)) if x.strip()]
+                sig = (current_char, canonical, tuple(forbidden))
+                if canonical and forbidden and sig not in seen:
+                    seen.add(sig)
+                    rules.append({'character': current_char, 'canonical': canonical, 'forbidden': forbidden})
     return rules
+
+
+def _same_turn_speaker(line: str, quote_start: int) -> str:
+    last_q_end = 0
+    for pq in QUOTES.finditer(line):
+        if pq.end() <= quote_start:
+            last_q_end = pq.end()
+    return line[last_q_end:quote_start]
+
+
+def _explicit_named_speaker(same_turn_ctx: str) -> str | None:
+    tail = re.split(r'[。！？；]', same_turn_ctx)[-1]
+    sm = _SPEAKER_ATTR_RE.search(tail)
+    if not sm:
+        return None
+    cand = sm.group(1).strip()
+    if cand in _NON_SPEAKER_WORDS or len(cand) < 2:
+        return None
+    if cand[0] in '他她它我你这那':
+        return None
+    return cand
 
 
 def analyze_voice_drift(
     chapter_texts: list[tuple[int, str, str]],
     locked_rules: list[dict[str, Any]],
 ) -> list[dict[str, Any]]:
-    """Check explicit locked self-reference violations and mixed classic self-reference pairs."""
+    """Check speaker-aware dialogue violations and mixed classic self-reference pairs."""
     findings: list[dict[str, Any]] = []
 
-    # 1. Explicit locked rules from 设定/人物.md or CLI --lock
+    # 1. Explicit locked rules checked strictly inside dialogue quotes (avoids narration false positives)
+    canonical_owners: dict[str, list[str]] = {}
     for rule in locked_rules:
+        can = str(rule.get('canonical', '')).strip()
+        aliases = _extract_char_aliases(str(rule.get('character', '')))
+        if can and aliases:
+            canonical_owners.setdefault(can, []).extend(aliases)
+
+    for rule in locked_rules:
+        target_char = str(rule.get('character', '')).strip()
+        target_aliases = _extract_char_aliases(target_char)
         for ch_num, rel_file, raw in chapter_texts:
             for line_no, line in enumerate(raw.splitlines(), 1):
-                for bad in rule['forbidden']:
-                    if bad in line:
-                        findings.append({
-                            'kind': 'locked_violation',
-                            'chapter': ch_num,
-                            'cid': cid(ch_num),
-                            'file': rel_file,
-                            'line': line_no,
-                            'character': rule['character'],
-                            'expected': rule['canonical'],
-                            'found': bad,
-                            'snippet': line.strip()[:120],
-                        })
+                for qm in QUOTES.finditer(line):
+                    qtxt = qm.group(0)
+                    ctx = _same_turn_speaker(line, qm.start())
+                    if not (target_aliases and any(al in ctx for al in target_aliases)):
+                        explicit_spk = _explicit_named_speaker(ctx)
+                        if explicit_spk and (not target_aliases or all(explicit_spk not in al and al not in explicit_spk for al in target_aliases)):
+                            continue
+                    for bad in rule['forbidden']:
+                        if bad in qtxt:
+                            findings.append({
+                                'kind': 'locked_violation',
+                                'chapter': ch_num,
+                                'cid': cid(ch_num),
+                                'file': rel_file,
+                                'line': line_no,
+                                'character': rule['character'],
+                                'expected': rule['canonical'],
+                                'found': bad,
+                                'snippet': line.strip()[:120],
+                            })
 
-    # 2. Built-in classic pair co-occurrence check (flags chapters/books mixing e.g. 本尊 & 本座)
+    # 2. Built-in classic pair co-occurrence check (inside quotes when chapters mix e.g. 本尊 & 本座)
     for term_a, term_b in DEFAULT_VOICE_PAIRS:
+        # If distinct characters explicitly lock both sides of the pair, contrast is intentional
+        owners_a = canonical_owners.get(term_a, [])
+        owners_b = canonical_owners.get(term_b, [])
+        if owners_a and owners_b and set(owners_a) != set(owners_b):
+            continue
         hits_a, hits_b = [], []
         for ch_num, rel_file, raw in chapter_texts:
             for line_no, line in enumerate(raw.splitlines(), 1):
-                if term_a in line:
-                    hits_a.append((ch_num, rel_file, line_no, line.strip()[:100]))
-                if term_b in line:
-                    hits_b.append((ch_num, rel_file, line_no, line.strip()[:100]))
+                for qm in QUOTES.finditer(line):
+                    qtxt = qm.group(0)
+                    ctx = _same_turn_speaker(line, qm.start())
+                    spk = _explicit_named_speaker(ctx)
+                    if term_a in qtxt:
+                        # Skip if explicitly spoken by someone locked to term_a when term_b has no owner
+                        if not (spk and owners_a and any(spk in al or al in spk for al in owners_a)):
+                            hits_a.append((ch_num, rel_file, line_no, line.strip()[:100]))
+                    if term_b in qtxt:
+                        if not (spk and owners_b and any(spk in al or al in spk for al in owners_b)):
+                            hits_b.append((ch_num, rel_file, line_no, line.strip()[:100]))
         if hits_a and hits_b:
             minority = hits_b if len(hits_b) <= len(hits_a) else hits_a
             major_term = term_a if len(hits_b) <= len(hits_a) else term_b
@@ -499,9 +687,9 @@ def stats(book: Path, args) -> int:
     han_sizes: dict[int, int] = {}
     fq_sizes: dict[int, int] = {}
     for n, p in files.items():
-        d = inspect_detailed(read(p))
-        han_sizes[n] = d['han']
-        fq_sizes[n] = d['fanqie']
+        _, body, _ = split_title(read(p))
+        han_sizes[n] = count_han(body)
+        fq_sizes[n] = count_fanqie(body)
 
     total_han = sum(han_sizes.values())
     total_fq = sum(fq_sizes.values())
@@ -663,13 +851,18 @@ def check_voice(book: Path, args) -> int:
     files, _ = chapters(book, directory, args.chapters)
     rules = parse_locked_voice_rules(book)
     for raw_lock in getattr(args, 'lock', []) or []:
-        # Format: 角色=正称:误称1,误称2
-        if '=' in raw_lock and ':' in raw_lock:
-            char_name, rest = raw_lock.split('=', 1)
-            canonical, bads = rest.split(':', 1)
-            forbidden = [x.strip() for x in bads.split(',') if x.strip()]
-            if canonical.strip() and forbidden:
-                rules.append({'character': char_name.strip(), 'canonical': canonical.strip(), 'forbidden': forbidden})
+        # Format: 角色=正称:误称1,误称2 (supports full-width ： / ， / 、)
+        norm_lock = raw_lock.replace('：', ':').replace('，', ',')
+        if '=' not in norm_lock:
+            raise NovelError(f'Invalid --lock format (expected 角色=正称:误称1,误称2): {raw_lock}')
+        char_name, rest = norm_lock.split('=', 1)
+        if ':' not in rest:
+            raise NovelError(f'Invalid --lock format (expected 角色=正称:误称1,误称2): {raw_lock}')
+        canonical, bads = rest.split(':', 1)
+        forbidden = [x.strip() for x in re.split(r'[、,/\s]+', bads) if x.strip()]
+        if not (char_name.strip() and canonical.strip() and forbidden):
+            raise NovelError(f'Invalid --lock rule (empty character, canonical, or forbidden): {raw_lock}')
+        rules.append({'character': char_name.strip(), 'canonical': canonical.strip(), 'forbidden': forbidden})
 
     texts = [(n, p.relative_to(book).as_posix(), read(p)) for n, p in files.items()]
     findings = analyze_voice_drift(texts, rules)
@@ -689,8 +882,10 @@ def trace(book: Path, args) -> int:
     words = [w.strip().casefold() for w in [args.word, *args.keyword] if w.strip()]
     if not words:
         raise NovelError('关键词不能为空')
+    cfg = {} if getattr(args, 'no_config', False) else load_book_config(book)
+    ch_dir = str(cfg.get('chapters_dir') or '正文').strip() or '正文'
     paths = set()
-    for directory in args.dir or ['正文', '设定', '记忆', '大纲']:
+    for directory in args.dir or [ch_dir, '设定', '记忆', '大纲']:
         folder = in_book(book, directory)
         if not folder.exists() and not args.dir:
             continue
@@ -730,18 +925,631 @@ def trace(book: Path, args) -> int:
     return 0
 
 
-def scan_overflow_refs(book: Path, max_chapter: int) -> list[dict[str, Any]]:
+STYLE_FW2_TERMS: tuple[str, ...] = (
+    '不是', '而是', '不过', '只是', '但是', '然而', '可是', '却也',
+    '倒是', '居然', '竟然', '原来', '仿佛', '似乎', '宛若', '犹如',
+    '如同', '未尝', '颇为', '终究', '毕竟', '未免', '大抵', '无非',
+    '而已', '罢了', '于是', '随即', '紧接着', '与此同时', '其实', '虽然',
+    '尽管', '哪怕', '只要', '只有', '如果', '若是', '倘若', '既然',
+    '因为', '所以', '而且', '并且', '甚至', '反而', '究竟', '难道',
+)
+STYLE_FW1_CHARS: tuple[str, ...] = tuple(
+    '的了着过地得把被将向往从在于与和跟同却倒便就才竟又也还仍再更最很颇甚略微只仅都皆乃亦岂何呢吗吧啊呀'
+)
+_STYLE_PUNC_SPEC: tuple[tuple[str, str], ...] = (
+    ('COM', '逗号'), ('PER', '句号'), ('EXC', '感叹号'), ('QST', '问号'),
+    ('SEM', '分号'), ('COL', '冒号'), ('ENU', '顿号'), ('ELL', '省略号'),
+    ('DSH', '破折号'), ('QOP', '开引号'), ('QCL', '闭引号'),
+)
+STYLE_PUNC_TOKENS: tuple[str, ...] = tuple(k for k, _ in _STYLE_PUNC_SPEC)
+_STYLE_PUNC_NAME_MAP: dict[str, str] = dict(_STYLE_PUNC_SPEC)
+STYLE_PUNC_BIGRAMS: tuple[str, ...] = (
+    'COM>COM', 'COM>PER', 'PER>QOP', 'QCL>PER', 'QCL>QOP',
+    'COL>QOP', 'COM>QOP', 'PER>PER', 'QST>QCL', 'EXC>QCL',
+    'PER>DSH', 'COM>DSH', 'ELL>QCL', 'QCL>COM', 'COM>SEM',
+    'PER>COM', 'QCL>QST',
+)
+_STYLE_SLEN_BUCKETS: tuple[tuple[int, str], ...] = (
+    (5, '极短句(1-5字)'), (10, '短句(6-10字)'), (15, '中短句(11-15字)'), (22, '常中句(16-22字)'),
+    (30, '中长句(23-30字)'), (42, '长句(31-42字)'), (60, '超长句(43-60字)'), (10**9, '极长句(61+字)'),
+)
+_STYLE_BLOCK_WEIGHTS: dict[str, float] = {'fw2': 0.25, 'fw1': 0.30, 'punc': 0.25, 'slen': 0.20}
+_STYLE_FW2_RE = re.compile('|'.join(sorted((re.escape(t) for t in STYLE_FW2_TERMS), key=len, reverse=True)))
+_STYLE_FW1_SET = frozenset(STYLE_FW1_CHARS)
+_STYLE_PUNC_STREAM_RE = re.compile(r'…+|\.{3,}|—+|--+|[，,。！!？?；;：:、“「『”」』"]')
+
+
+def _style_feature_label(key: str) -> str:
+    if key.startswith('fw2:'):
+        return f'虚词「{key[4:]}」'
+    if key.startswith('fw1:'):
+        return f'功能字「{key[4:]}」'
+    if key.startswith('punc:'):
+        code = key[5:]
+        return _STYLE_PUNC_NAME_MAP.get(code, code)
+    if key.startswith('punc2:'):
+        left, _, right = key[6:].partition('>')
+        return f'标点转移[{_STYLE_PUNC_NAME_MAP.get(left, left)}→{_STYLE_PUNC_NAME_MAP.get(right, right)}]'
+    if key == 'slen:burstiness':
+        return '相邻句长跃变率(Burstiness)'
+    if key == 'slen:stability':
+        return '相邻句长平稳度'
+    if key.startswith('slen:b'):
+        try:
+            return _STYLE_SLEN_BUCKETS[int(key[6:])][1]
+        except (ValueError, IndexError):
+            return key
+    return key
+
+
+def _map_style_punc_token(tok: str, ascii_quote_open: bool) -> tuple[str, bool]:
+    if tok.startswith('…') or tok.startswith('...'):
+        return 'ELL', ascii_quote_open
+    if tok.startswith('—') or tok.startswith('--'):
+        return 'DSH', ascii_quote_open
+    if tok in ('，', ','):
+        return 'COM', ascii_quote_open
+    if tok == '。':
+        return 'PER', ascii_quote_open
+    if tok in ('！', '!'):
+        return 'EXC', ascii_quote_open
+    if tok in ('？', '?'):
+        return 'QST', ascii_quote_open
+    if tok in ('；', ';'):
+        return 'SEM', ascii_quote_open
+    if tok in ('：', ':'):
+        return 'COL', ascii_quote_open
+    if tok == '、':
+        return 'ENU', ascii_quote_open
+    if tok in ('“', '「', '『'):
+        return 'QOP', ascii_quote_open
+    if tok in ('”', '」', '』'):
+        return 'QCL', ascii_quote_open
+    if tok == '"':
+        return ('QOP' if not ascii_quote_open else 'QCL'), (not ascii_quote_open)
+    return 'COM', ascii_quote_open
+
+
+def _extract_style_counts(text: str) -> dict[str, Any]:
+    _, body, _ = split_title(text)
+    clean = body
+    total_chars = len(re.sub(r'\s+', '', clean))
+
+    fw2_counts: Counter[str] = Counter()
+    if clean:
+        for m in _STYLE_FW2_RE.finditer(clean):
+            fw2_counts[m.group(0)] += 1
+
+    fw1_counts: Counter[str] = Counter()
+    for ch in clean:
+        if ch in _STYLE_FW1_SET:
+            fw1_counts[ch] += 1
+
+    punc_stream: list[str] = []
+    ascii_open = False
+    for m in _STYLE_PUNC_STREAM_RE.finditer(clean):
+        code, ascii_open = _map_style_punc_token(m.group(0), ascii_open)
+        punc_stream.append(code)
+
+    punc1_counts: Counter[str] = Counter(punc_stream)
+    punc2_counts: Counter[str] = Counter()
+    allowed_bg = frozenset(STYLE_PUNC_BIGRAMS)
+    for i in range(len(punc_stream) - 1):
+        bg = f'{punc_stream[i]}>{punc_stream[i + 1]}'
+        if bg in allowed_bg:
+            punc2_counts[bg] += 1
+
+    sents = _split_prose_sentences(clean)
+    slen_buckets = [0] * len(_STYLE_SLEN_BUCKETS)
+    sent_lens = [len(s) for s in sents]
+    for slen in sent_lens:
+        for b_idx, (ceiling, _) in enumerate(_STYLE_SLEN_BUCKETS):
+            if slen <= ceiling:
+                slen_buckets[b_idx] += 1
+                break
+
+    burst_diff_sum = 0.0
+    for i in range(len(sent_lens) - 1):
+        burst_diff_sum += abs(sent_lens[i + 1] - sent_lens[i])
+
+    return {
+        'total_chars': total_chars,
+        'total_sents': len(sent_lens),
+        'sent_len_sum': sum(sent_lens),
+        'burst_diff_sum': burst_diff_sum,
+        'fw2': {t: int(fw2_counts.get(t, 0)) for t in STYLE_FW2_TERMS},
+        'fw1': {c: int(fw1_counts.get(c, 0)) for c in STYLE_FW1_CHARS},
+        'punc1': {p: int(punc1_counts.get(p, 0)) for p in STYLE_PUNC_TOKENS},
+        'punc2': {bg: int(punc2_counts.get(bg, 0)) for bg in STYLE_PUNC_BIGRAMS},
+        'slen_buckets': slen_buckets,
+    }
+
+
+def _merge_style_counts(counts_list: list[dict[str, Any]]) -> dict[str, Any]:
+    merged: dict[str, Any] = {
+        'total_chars': 0,
+        'total_sents': 0,
+        'sent_len_sum': 0,
+        'burst_diff_sum': 0.0,
+        'fw2': {t: 0 for t in STYLE_FW2_TERMS},
+        'fw1': {c: 0 for c in STYLE_FW1_CHARS},
+        'punc1': {p: 0 for p in STYLE_PUNC_TOKENS},
+        'punc2': {bg: 0 for bg in STYLE_PUNC_BIGRAMS},
+        'slen_buckets': [0] * len(_STYLE_SLEN_BUCKETS),
+    }
+    for item in counts_list:
+        merged['total_chars'] += int(item.get('total_chars', 0))
+        merged['total_sents'] += int(item.get('total_sents', 0))
+        merged['sent_len_sum'] += int(item.get('sent_len_sum', 0))
+        merged['burst_diff_sum'] += float(item.get('burst_diff_sum', 0.0))
+        for k, v in (item.get('fw2') or {}).items():
+            if k in merged['fw2']:
+                merged['fw2'][k] += int(v)
+        for k, v in (item.get('fw1') or {}).items():
+            if k in merged['fw1']:
+                merged['fw1'][k] += int(v)
+        for k, v in (item.get('punc1') or {}).items():
+            if k in merged['punc1']:
+                merged['punc1'][k] += int(v)
+        for k, v in (item.get('punc2') or {}).items():
+            if k in merged['punc2']:
+                merged['punc2'][k] += int(v)
+        buckets = item.get('slen_buckets') or []
+        for idx in range(min(len(buckets), len(_STYLE_SLEN_BUCKETS))):
+            merged['slen_buckets'][idx] += int(buckets[idx])
+    return merged
+
+
+def _counts_to_style_vector(counts: dict[str, Any]) -> dict[str, Any]:
+    total_chars = max(int(counts.get('total_chars', 0)), 1)
+    k1000 = 1000.0 / total_chars
+    total_sents = int(counts.get('total_sents', 0))
+    sent_len_sum = int(counts.get('sent_len_sum', 0))
+
+    raw_rates: dict[str, float] = {}
+    blocks: dict[str, dict[str, float]] = {'fw2': {}, 'fw1': {}, 'punc': {}, 'slen': {}}
+
+    fw2_raw = {f'fw2:{t}': float(counts['fw2'].get(t, 0)) for t in STYLE_FW2_TERMS}
+    fw2_sum = sum(fw2_raw.values())
+    if fw2_sum > 0:
+        for k, v in fw2_raw.items():
+            blocks['fw2'][k] = v / fw2_sum
+    for k, v in fw2_raw.items():
+        raw_rates[k] = round(v * k1000, 3)
+
+    fw1_raw = {f'fw1:{c}': float(counts['fw1'].get(c, 0)) for c in STYLE_FW1_CHARS}
+    fw1_sum = sum(fw1_raw.values())
+    if fw1_sum > 0:
+        for k, v in fw1_raw.items():
+            blocks['fw1'][k] = v / fw1_sum
+    for k, v in fw1_raw.items():
+        raw_rates[k] = round(v * k1000, 3)
+
+    p1_raw = {f'punc:{p}': float(counts['punc1'].get(p, 0)) for p in STYLE_PUNC_TOKENS}
+    p2_raw = {f'punc2:{bg}': float(counts['punc2'].get(bg, 0)) for bg in STYLE_PUNC_BIGRAMS}
+    p1_sum = sum(p1_raw.values())
+    p2_sum = sum(p2_raw.values())
+    if p1_sum > 0 and p2_sum > 0:
+        for k, v in p1_raw.items():
+            blocks['punc'][k] = 0.65 * (v / p1_sum)
+        for k, v in p2_raw.items():
+            blocks['punc'][k] = 0.35 * (v / p2_sum)
+    elif p1_sum > 0:
+        for k, v in p1_raw.items():
+            blocks['punc'][k] = v / p1_sum
+    for k, v in {**p1_raw, **p2_raw}.items():
+        raw_rates[k] = round(v * k1000, 3)
+
+    buckets = counts.get('slen_buckets') or [0] * len(_STYLE_SLEN_BUCKETS)
+    mean_slen = (sent_len_sum / total_sents) if total_sents > 0 else 0.0
+    if total_sents >= 2 and mean_slen > 0:
+        avg_diff = float(counts.get('burst_diff_sum', 0.0)) / (total_sents - 1)
+        burstiness = min(2.0, max(0.0, avg_diff / mean_slen))
+    else:
+        burstiness = 0.0
+
+    b_sum = sum(buckets)
+    if b_sum > 0:
+        b_norm = burstiness / 2.0
+        for idx, cnt in enumerate(buckets):
+            pct = cnt / b_sum
+            blocks['slen'][f'slen:b{idx}'] = 0.85 * pct
+            raw_rates[f'slen:b{idx}'] = round(pct * 100.0, 2)
+        blocks['slen']['slen:burstiness'] = 0.15 * b_norm
+        blocks['slen']['slen:stability'] = 0.15 * (1.0 - b_norm)
+    else:
+        for idx in range(len(_STYLE_SLEN_BUCKETS)):
+            raw_rates[f'slen:b{idx}'] = 0.0
+    raw_rates['slen:burstiness'] = round(burstiness, 3)
+
+    base_weights = dict(_STYLE_BLOCK_WEIGHTS)
+    if fw2_sum < 10:
+        base_weights['fw2'] = _STYLE_BLOCK_WEIGHTS['fw2'] * (fw2_sum / 10.0)
+
+    active_weight = sum(base_weights.get(b, 0.0) for b, vec in blocks.items() if vec and base_weights.get(b, 0.0) > 0.0)
+    effective_weights: dict[str, float] = {b: 0.0 for b in _STYLE_BLOCK_WEIGHTS}
+    vector: dict[str, float] = {}
+    if active_weight > 0:
+        for bname, bvec in blocks.items():
+            bw = base_weights.get(bname, 0.0)
+            if not bvec or bw <= 0.0:
+                continue
+            scale = bw / active_weight
+            effective_weights[bname] = round(scale, 6)
+            for k, val in bvec.items():
+                if val > 0:
+                    vector[k] = round(val * scale, 7)
+
+    vsum = sum(vector.values())
+    if vsum > 0:
+        vector = {k: round(v / vsum, 7) for k, v in vector.items()}
+
+    return {
+        'vector': vector,
+        'raw_rates_per_1k': raw_rates,
+        'effective_block_weights': effective_weights,
+        'fw2_count': int(fw2_sum),
+    }
+
+
+def _reweight_style_vector(vec: dict[str, float], target_weights: dict[str, float]) -> dict[str, float]:
+    grouped: dict[str, dict[str, float]] = {'fw2': {}, 'fw1': {}, 'punc': {}, 'slen': {}}
+    for k, val in vec.items():
+        if val <= 0:
+            continue
+        if k.startswith('fw2:'):
+            grouped['fw2'][k] = val
+        elif k.startswith('fw1:'):
+            grouped['fw1'][k] = val
+        elif k.startswith('punc'):
+            grouped['punc'][k] = val
+        elif k.startswith('slen:'):
+            grouped['slen'][k] = val
+
+    out: dict[str, float] = {}
+    active_w = sum(target_weights.get(b, 0.0) for b, g in grouped.items() if g and target_weights.get(b, 0.0) > 0.0)
+    if active_w <= 0:
+        return vec
+    for b, g in grouped.items():
+        bw = target_weights.get(b, 0.0)
+        if not g or bw <= 0.0:
+            continue
+        gsum = sum(g.values())
+        if gsum <= 0:
+            continue
+        scale = (bw / active_w) / gsum
+        for k, val in g.items():
+            out[k] = round(val * scale, 7)
+    osum = sum(out.values())
+    if osum > 0:
+        out = {k: round(v / osum, 7) for k, v in out.items()}
+    return out
+
+
+def _hellinger_cosine_distance(vec_a: dict[str, float], vec_b: dict[str, float]) -> float:
+    if not vec_a or not vec_b:
+        return 1.0
+    keys = set(vec_a.keys()) | set(vec_b.keys())
+    dot = norm_a = norm_b = 0.0
+    for k in keys:
+        va = math.sqrt(max(0.0, float(vec_a.get(k, 0.0))))
+        vb = math.sqrt(max(0.0, float(vec_b.get(k, 0.0))))
+        dot += va * vb
+        norm_a += va * va
+        norm_b += vb * vb
+    denom = math.sqrt(norm_a) * math.sqrt(norm_b)
+    if denom <= 0.0:
+        return 1.0
+    sim = max(0.0, min(1.0, dot / denom))
+    return round(1.0 - sim, 4)
+
+
+def _style_percentile(sorted_vals: list[float], p: float) -> float:
+    if not sorted_vals:
+        return 0.0
+    if len(sorted_vals) == 1:
+        return float(sorted_vals[0])
+    pos = (len(sorted_vals) - 1) * p
+    lo = int(pos)
+    hi = min(lo + 1, len(sorted_vals) - 1)
+    frac = pos - lo
+    return float(sorted_vals[lo] * (1.0 - frac) + sorted_vals[hi] * frac)
+
+
+def _shared_style_block_weights(wa: dict[str, float], wb: dict[str, float]) -> dict[str, float]:
+    return {b: min(float(wa.get(b, 0.0)), float(wb.get(b, 0.0))) for b in _STYLE_BLOCK_WEIGHTS}
+
+
+def _infer_style_block_weights(vec: dict[str, float]) -> dict[str, float]:
+    sums = {b: 0.0 for b in _STYLE_BLOCK_WEIGHTS}
+    for k, val in (vec or {}).items():
+        if val <= 0:
+            continue
+        if k.startswith('fw2:'):
+            sums['fw2'] += float(val)
+        elif k.startswith('fw1:'):
+            sums['fw1'] += float(val)
+        elif k.startswith('punc'):
+            sums['punc'] += float(val)
+        elif k.startswith('slen:'):
+            sums['slen'] += float(val)
+    return sums
+
+
+def _safe_band_val(band: dict[str, Any], key: str, default: float) -> float:
+    raw_v = (band or {}).get(key, default)
+    if raw_v is None:
+        return default
+    try:
+        val = float(raw_v)
+        return val if math.isfinite(val) else default
+    except (TypeError, ValueError):
+        return default
+
+
+def _compare_style_vector(
+    cand_text: str,
+    ref_vec: dict[str, float],
+    ref_rates: dict[str, float],
+    band: dict[str, Any],
+    top_k: int = 4,
+) -> dict[str, Any]:
+    counts = _extract_style_counts(cand_text)
+    cand_info = _counts_to_style_vector(counts)
+    if counts.get('total_chars', 0) <= 0 or not cand_info.get('vector'):
+        return {
+            'distance': None,
+            'status': 'unavailable',
+            'top_overused': [],
+            'top_underused': [],
+        }
+
+    cand_rates = cand_info['raw_rates_per_1k']
+    common_w = _shared_style_block_weights(_infer_style_block_weights(ref_vec), cand_info['effective_block_weights'])
+    eff_ref_vec = _reweight_style_vector(ref_vec, common_w)
+    cand_vec = _reweight_style_vector(cand_info['vector'], common_w)
+    dist = _hellinger_cosine_distance(eff_ref_vec, cand_vec)
+
+    ideal = _safe_band_val(band, 'ideal_ceiling', 0.14)
+    acceptable = _safe_band_val(band, 'acceptable_ceiling', 0.22)
+    hard_fail = _safe_band_val(band, 'hard_fail_ceiling', 0.32)
+    if dist <= ideal:
+        status = 'excellent'
+    elif dist <= acceptable:
+        status = 'passed'
+    elif dist <= hard_fail:
+        status = 'advisory'
+    else:
+        status = 'failed'
+
+    overused: list[dict[str, Any]] = []
+    underused: list[dict[str, Any]] = []
+    for k in set(eff_ref_vec.keys()) | set(cand_vec.keys()):
+        if k in ('slen:burstiness', 'slen:stability'):
+            continue
+        rv = float(eff_ref_vec.get(k, 0.0))
+        cv = float(cand_vec.get(k, 0.0))
+        contrib = (math.sqrt(max(0.0, cv)) - math.sqrt(max(0.0, rv))) ** 2
+        if contrib < 1e-4:
+            continue
+        ref_r = float(ref_rates.get(k, 0.0))
+        cand_r = float(cand_rates.get(k, 0.0))
+        ratio = round(cand_r / max(ref_r, 0.05), 2) if cv > rv else round((cand_r + 0.01) / max(ref_r, 0.05), 2)
+        entry = {
+            'feature': k,
+            'label': _style_feature_label(k),
+            'ref_rate': round(ref_r, 2),
+            'cand_rate': round(cand_r, 2),
+            'ratio': ratio,
+            'contribution': round(contrib, 5),
+        }
+        (overused if cv > rv else underused).append(entry)
+
+    overused.sort(key=lambda x: (-x['contribution'], x['feature']))
+    underused.sort(key=lambda x: (-x['contribution'], x['feature']))
+    return {
+        'distance': dist,
+        'status': status,
+        'top_overused': overused[:top_k],
+        'top_underused': underused[:top_k],
+    }
+
+
+def _resolve_style_gate(book: Path, args, cfg: dict[str, Any]) -> Path | None:
+    raw_gate = getattr(args, 'gate', None)
+    if raw_gate:
+        gp = Path(raw_gate).expanduser()
+        gp = (book / gp).resolve() if not gp.is_absolute() else gp.resolve()
+        if not gp.is_file():
+            raise NovelError(f'文风门禁文件不存在：{raw_gate}')
+        return gp
+    if not getattr(args, 'no_config', False) and cfg.get('style_gate'):
+        gp = in_book(book, str(cfg['style_gate']))
+        if not gp.is_file():
+            raise NovelError(f'book.yaml 配置的文风门禁文件不存在：{cfg["style_gate"]}')
+        return gp
+    default_gp = book / '设定' / 'style_gate.json'
+    return default_gp if default_gp.is_file() else None
+
+
+def analyze_style_drift(
+    book: Path,
+    files: dict[int, Path],
+    cfg: dict[str, Any],
+    gate_path: Path | None = None,
+    baseline_chapters_arg: str | None = None,
+    chapter_raws: dict[int, tuple[str, str]] | None = None,
+) -> dict[str, Any]:
+    """Compute 134-dim Hellinger-Cosine Delta drift against style_gate.json or book opening baseline."""
+    raw_map: dict[int, tuple[str, str]] = {}
+    if chapter_raws is not None:
+        raw_map = chapter_raws
+    else:
+        for n, p in files.items():
+            raw_map[n] = (p.relative_to(book).as_posix(), read(p))
+
+    if gate_path is not None:
+        try:
+            gate = json.loads(read(gate_path))
+        except json.JSONDecodeError as exc:
+            raise NovelError(f'style_gate JSON 解析失败：{exc}') from exc
+        if not isinstance(gate, dict):
+            raise NovelError(f'style_gate 须为 JSON 对象：{gate_path}')
+        st = gate.get('stylometry')
+        if not isinstance(st, dict) or not isinstance(st.get('vector'), dict) or not st.get('vector'):
+            raise NovelError(f'style_gate 缺少有效 stylometry.vector：{gate_path}')
+        ref_vec = st['vector']
+        ref_rates = st.get('raw_rates_per_1k') if isinstance(st.get('raw_rates_per_1k'), dict) else {}
+        raw_band = st.get('self_distance_band') if isinstance(st.get('self_distance_band'), dict) else {}
+        band = {
+            'ideal_ceiling': _safe_band_val(raw_band, 'ideal_ceiling', 0.14),
+            'acceptable_ceiling': _safe_band_val(raw_band, 'acceptable_ceiling', 0.22),
+            'hard_fail_ceiling': _safe_band_val(raw_band, 'hard_fail_ceiling', 0.32),
+        }
+        rows = []
+        for n in sorted(raw_map):
+            rel, raw = raw_map[n]
+            cmp_res = _compare_style_vector(raw, ref_vec, ref_rates, band)
+            rows.append({'chapter': n, 'cid': cid(n), 'file': rel, 'role': 'gate_eval', **cmp_res})
+        mode = 'gate'
+        source = f"{gate.get('display_title') or gate.get('work_id') or gate_path.name} ({gate_path.name})"
+    else:
+        ordered = sorted(raw_map)
+        if baseline_chapters_arg:
+            lo, hi = span(baseline_chapters_arg)
+            base_cands = [n for n in ordered if lo <= n <= hi]
+        else:
+            base_n = min(10, max(3, len(ordered) // 2)) if len(ordered) >= 3 else len(ordered)
+            base_cands = ordered[:base_n]
+
+        all_base_counts = {n: _extract_style_counts(raw_map[n][1]) for n in base_cands}
+        valid_base = [n for n in base_cands if all_base_counts[n].get('total_chars', 0) >= 200]
+        if len(ordered) < 3 or len(valid_base) < (2 if baseline_chapters_arg else 3):
+            return {
+                'available': False,
+                'mode': 'self_baseline',
+                'reason': '至少需要 3 章非空正文（每章≥200字）或提供 设定/style_gate.json 才能运行文风漂移检测',
+                'chapters': [],
+            }
+
+        base_set = set(valid_base)
+        base_counts = {n: all_base_counts[n] for n in valid_base}
+        loo_dists: list[float] = []
+        if len(valid_base) >= 3:
+            for n in valid_base:
+                cur_info = _counts_to_style_vector(base_counts[n])
+                rest_info = _counts_to_style_vector(_merge_style_counts([base_counts[k] for k in valid_base if k != n]))
+                cw = _shared_style_block_weights(cur_info['effective_block_weights'], rest_info['effective_block_weights'])
+                cur_v = _reweight_style_vector(cur_info['vector'], cw)
+                rest_v = _reweight_style_vector(rest_info['vector'], cw)
+                loo_dists.append(_hellinger_cosine_distance(cur_v, rest_v))
+            loo_dists.sort()
+        if loo_dists:
+            p75 = round(_style_percentile(loo_dists, 0.75), 4)
+            p90 = round(_style_percentile(loo_dists, 0.90), 4)
+            band = {
+                'slice_count': len(loo_dists),
+                'p75': p75,
+                'p90': p90,
+                'ideal_ceiling': round(max(0.14, p75 * 1.25), 4),
+                'acceptable_ceiling': round(max(0.22, p90 * 1.35), 4),
+                'hard_fail_ceiling': round(max(0.32, p90 * 1.80), 4),
+            }
+        else:
+            band = {'slice_count': 0, 'ideal_ceiling': 0.14, 'acceptable_ceiling': 0.22, 'hard_fail_ceiling': 0.32}
+
+        full_base = _counts_to_style_vector(_merge_style_counts(list(base_counts.values())))
+        rows = []
+        for n in ordered:
+            rel, raw = raw_map[n]
+            if n in base_set and len(valid_base) >= 3:
+                rest_info = _counts_to_style_vector(_merge_style_counts([base_counts[k] for k in valid_base if k != n]))
+                cmp_res = _compare_style_vector(raw, rest_info['vector'], rest_info['raw_rates_per_1k'], band)
+                role = 'baseline_loo'
+            else:
+                cmp_res = _compare_style_vector(raw, full_base['vector'], full_base['raw_rates_per_1k'], band)
+                role = 'eval'
+            rows.append({'chapter': n, 'cid': cid(n), 'file': rel, 'role': role, **cmp_res})
+        mode = 'self_baseline'
+        source = f'开篇自建基线 ({short_ranges(valid_base)}, 共 {len(valid_base)} 章)'
+
+    dists = [r['distance'] for r in rows if isinstance(r.get('distance'), (int, float))]
+    return {
+        'available': True,
+        'mode': mode,
+        'source': source,
+        'self_distance_band': band,
+        'mean_distance': round(sum(dists) / max(len(dists), 1), 4) if dists else 0.0,
+        'max_distance': round(max(dists) if dists else 0.0, 4),
+        'drift_chapters': [r['cid'] for r in rows if r['status'] == 'failed'],
+        'advisory_chapters': [r['cid'] for r in rows if r['status'] == 'advisory'],
+        'chapters': rows,
+    }
+
+
+def style_drift(book: Path, args) -> int:
+    cfg = {} if getattr(args, 'no_config', False) else load_book_config(book)
+    directory = _resolve_dir(args, cfg)
+    files, missing = chapters(book, directory, args.chapters)
+    if not files:
+        raise NovelError('指定范围内无实际章节')
+    gate_path = _resolve_style_gate(book, args, cfg)
+    res = analyze_style_drift(book, files, cfg, gate_path=gate_path, baseline_chapters_arg=getattr(args, 'baseline_chapters', None))
+    if missing:
+        res['missing'] = missing
+    if getattr(args, 'json', False):
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+        return 1 if res.get('drift_chapters') else 0
+
+    if missing:
+        print('缺章：' + short_ranges(missing), file=sys.stderr)
+    if not res.get('available'):
+        print(res.get('reason', '无法执行文风漂移检测'))
+        return 0
+
+    band = res['self_distance_band']
+    print(f"文风漂移监测（{res['mode']} · {res['source']} | 绿线≤{band.get('acceptable_ceiling')} / 红线>{band.get('hard_fail_ceiling')}）：")
+    for r in res['chapters']:
+        tag = {'excellent': 'EXCELLENT', 'passed': 'PASS', 'advisory': 'ADVISORY', 'failed': 'DRIFT', 'unavailable': 'SKIP'}.get(r['status'], r['status'].upper())
+        hint_parts = []
+        if r['top_overused']:
+            hint_parts.append('过量:' + '/'.join(f"{x['label']}({x['ratio']}x)" for x in r['top_overused'][:2]))
+        if r['top_underused']:
+            hint_parts.append('偏弱:' + '/'.join(x['label'] for x in r['top_underused'][:2]))
+        suffix = f" | {' ; '.join(hint_parts)}" if (r['status'] in ('advisory', 'failed') and hint_parts) else ''
+        dist_s = '-' if r['distance'] is None else f"{r['distance']:.4f}"
+        print(f"  - {r['cid']} D_HC={dist_s} [{tag}]{suffix}")
+    return 1 if res.get('drift_chapters') else 0
+
+
+def _resolve_audit_mode(args, cfg: dict[str, Any]) -> str:
+    mode = getattr(args, 'mode', None)
+    if mode in ('serialized', 'complete'):
+        return mode
+    if not getattr(args, 'no_config', False) and str(cfg.get('status', '')).strip() == '已完本':
+        return 'complete'
+    return 'serialized'
+
+
+def scan_overflow_refs(book: Path, max_chapter: int, include_future_plans: bool = False) -> list[dict[str, Any]]:
     targets: list[Path] = []
-    for folder_name in ('设定', '大纲', '记忆', '参考'):
+    folders = ('设定', '大纲', '记忆', '参考') if include_future_plans else ('设定', '记忆')
+    for folder_name in folders:
         folder = book / folder_name
         if folder.is_dir():
             for p in sorted(folder.rglob('*')):
                 if p.is_file() and p.suffix.lower() in ('.md', '.txt', '.yaml', '.yml'):
                     if '旧版' in p.relative_to(folder).parts:
                         continue
+                    if not include_future_plans and '伏笔' in p.name:
+                        continue
                     targets.append(in_book(book, p))
+    if not include_future_plans and (book / '参考' / '审稿评分卡.md').is_file():
+        targets.append(in_book(book, book / '参考' / '审稿评分卡.md'))
     for p in sorted(book.iterdir()):
         if p.is_file() and (p.suffix.lower() in ('.md', '.txt') or p.name == 'book.yaml'):
+            if not include_future_plans and '伏笔' in p.name:
+                continue
             targets.append(in_book(book, p))
 
     findings: list[dict[str, Any]] = []
@@ -768,14 +1576,16 @@ def scan_overflow_refs(book: Path, max_chapter: int) -> list[dict[str, Any]]:
 def audit_refs(book: Path, args) -> int:
     cfg = {} if getattr(args, 'no_config', False) else load_book_config(book)
     directory = _resolve_dir(args, cfg)
+    mode = _resolve_audit_mode(args, cfg)
     if args.max_chapter is not None:
         max_ch = args.max_chapter
     else:
         files, _ = chapters(book, directory, None)
         max_ch = max(files)
-    findings = scan_overflow_refs(book, max_ch)
+    findings = scan_overflow_refs(book, max_ch, include_future_plans=(mode == 'complete'))
     if getattr(args, 'json', False):
         print(json.dumps({
+            'mode': mode,
             'max_chapter': max_ch,
             'overflow_count': len(findings),
             'findings': findings,
@@ -783,9 +1593,9 @@ def audit_refs(book: Path, args) -> int:
         return int(bool(findings))
 
     if not findings:
-        print(f'溢出章号审计通过：未发现大于 {cid(max_ch)}（第{max_ch}章）的旧章号引用。')
+        print(f'溢出章号审计通过（{mode} 模式）：未发现大于 {cid(max_ch)}（第{max_ch}章）的异常旧章号引用。')
         return 0
-    print(f'发现 {len(findings)} 处大于 {cid(max_ch)}（第{max_ch}章）的溢出章号引用：')
+    print(f'发现 {len(findings)} 处大于 {cid(max_ch)}（第{max_ch}章）的溢出旧章号引用（{mode} 模式）：')
     for f in findings:
         print(f'  - {f["file"]}:{f["line"]} [{f["token"]}] {f["snippet"]}')
     return 1
@@ -795,6 +1605,7 @@ def verify_pack(book: Path, args) -> int:
     cfg = {} if getattr(args, 'no_config', False) else load_book_config(book)
     directory = _resolve_dir(args, cfg)
     rhythm = _resolve_rhythm(args, cfg)
+    mode = _resolve_audit_mode(args, cfg)
     files, missing = chapters(book, directory, None)
     max_ch = max(files)
 
@@ -807,7 +1618,8 @@ def verify_pack(book: Path, args) -> int:
         if d['hard']:
             hard_chapters.append(n)
 
-    overflow = scan_overflow_refs(book, max_ch)
+    overflow = scan_overflow_refs(book, max_ch, include_future_plans=(mode == 'complete'))
+    scope_label = '设定/大纲/记忆/参考' if mode == 'complete' else '已成事实文档（连载跳过大纲/伏笔/拆书参考）'
     checks: list[dict[str, Any]] = [
         {
             'name': '正文连续性（无缺章）',
@@ -820,7 +1632,7 @@ def verify_pack(book: Path, args) -> int:
             'detail': '无空稿或施工残留' if not hard_chapters else f'待处理：{short_ranges(hard_chapters)}',
         },
         {
-            'name': '溢出旧章号清零（设定/大纲/记忆/参考）',
+            'name': f'溢出旧章号清零（{scope_label}）',
             'passed': not overflow,
             'detail': f'无大于 {cid(max_ch)} 的旧引用' if not overflow else f'发现 {len(overflow)} 处溢出引用',
         },
@@ -844,22 +1656,62 @@ def verify_pack(book: Path, args) -> int:
             })
         else:
             exp_text = read(exp_path)
-            exp_headings = re.findall(
-                rf'^第\s*(?:\d{{1,5}}|[{CN_NUM_CHARS}]+)\s*章.*$',
-                exp_text,
-                re.M,
-            )
-            exp_ok = len(exp_headings) == len(files)
+            head_re = re.compile(rf'^第\s*(\d{{1,5}}|[{CN_NUM_CHARS}]+)\s*章.*$', re.M)
+            matches = list(head_re.finditer(exp_text))
+            exp_nums: list[int] = []
+            exp_han = 0
+            for idx, m in enumerate(matches):
+                num = parse_cn_int(m.group(1))
+                if num is not None:
+                    exp_nums.append(num)
+                seg_start = m.end()
+                seg_end = matches[idx + 1].start() if idx + 1 < len(matches) else len(exp_text)
+                exp_han += count_han(exp_text[seg_start:seg_end])
+            expected_nums = sorted(files.keys())
+            id_match = exp_nums == expected_nums
+            han_diff = abs(exp_han - tot_han)
+            han_tol = max(20, len(files) * 15)
+            exp_ok = id_match and han_diff <= han_tol
+            detail = f'导出 {len(exp_nums)} 章（{exp_han:,} 汉字）/ 正文 {len(files)} 章（{tot_han:,} 汉字）'
+            if not id_match:
+                miss_ids = sorted(set(expected_nums) - set(exp_nums))
+                extra_ids = sorted(set(exp_nums) - set(expected_nums))
+                if miss_ids or extra_ids:
+                    detail += f'；章号差异（缺 {miss_ids[:5]}，多 {extra_ids[:5]}）'
+                elif len(exp_nums) != len(set(exp_nums)):
+                    detail += '；存在重复章号'
+                else:
+                    detail += '；导出章序乱序（与正文递增顺序不一致）'
+            elif han_diff > han_tol:
+                detail += f'；正文字数偏差 {han_diff:,} 汉字（超出容差 {han_tol:,}）'
             checks.append({
-                'name': '导出 TXT 章数与正文 100% 一致',
+                'name': '导出 TXT 章号与正文字数 100% 一致',
                 'passed': exp_ok,
-                'detail': f'导出 {len(exp_headings)} 章 / 正文 {len(files)} 章（正文 {tot_han:,} 汉字，番茄约 {tot_fq:,} 字）',
+                'detail': detail,
+            })
+
+    if getattr(args, 'check_style', False):
+        gate_path = _resolve_style_gate(book, args, cfg)
+        sd_res = analyze_style_drift(book, files, cfg, gate_path=gate_path)
+        if not sd_res.get('available'):
+            checks.append({
+                'name': '134 维 Hellinger-Cosine 文风门禁',
+                'passed': True,
+                'detail': sd_res.get('reason', '样本不足，跳过文风漂移门禁'),
+            })
+        else:
+            drifts = sd_res.get('drift_chapters') or []
+            checks.append({
+                'name': '134 维 Hellinger-Cosine 文风门禁',
+                'passed': len(drifts) == 0,
+                'detail': f"{sd_res['mode']} · 均值 D_HC={sd_res['mean_distance']:.4f}" + (f'；严重漂移章节：{", ".join(drifts)}' if drifts else '（无严重漂移）'),
             })
 
     all_passed = all(c['passed'] for c in checks)
     if getattr(args, 'json', False):
         print(json.dumps({
             'passed': all_passed,
+            'mode': mode,
             'chapters': len(files),
             'max_chapter': max_ch,
             'total_han': tot_han,
@@ -869,7 +1721,7 @@ def verify_pack(book: Path, args) -> int:
         }, ensure_ascii=False, indent=2))
         return 0 if all_passed else 1
 
-    print(f'发布包一致性核验（共 {len(files)} 章，正文 {tot_han:,} 汉字 / 番茄约 {tot_fq:,} 字）：')
+    print(f'发布包一致性核验（{mode} 模式 · 共 {len(files)} 章，正文 {tot_han:,} 汉字 / 番茄约 {tot_fq:,} 字）：')
     for c in checks:
         mark = 'PASS' if c['passed'] else 'FAIL'
         print(f'  [{mark}] {c["name"]}：{c["detail"]}')
@@ -895,6 +1747,18 @@ def _parse_md_table(text: str) -> list[dict[str, str]]:
     return rows
 
 
+def _volume_sort_key(vp: Path) -> tuple[int, int, str]:
+    m = re.search(rf'第\s*(\d+|[{CN_NUM_CHARS}]+)\s*卷', vp.stem)
+    if m:
+        num = parse_cn_int(m.group(1))
+        if num is not None:
+            return (0, num, vp.name)
+    m2 = re.match(r'^(?:vol(?:ume)?|v)?[-_\s]*(\d+)', vp.stem, re.I)
+    if m2:
+        return (0, int(m2.group(1)), vp.name)
+    return (1, 999999, vp.name)
+
+
 def report(book: Path, args) -> int:
     cfg = {} if getattr(args, 'no_config', False) else load_book_config(book)
     directory = _resolve_dir(args, cfg)
@@ -905,11 +1769,13 @@ def report(book: Path, args) -> int:
     chapter_rows = []
     raw_pairs: list[tuple[int, str]] = []
     raw_triples: list[tuple[int, str, str]] = []
+    raw_map: dict[int, tuple[str, str]] = {}
     for n, p in files.items():
         raw = read(p)
         rel = p.relative_to(book).as_posix()
         raw_pairs.append((n, raw))
         raw_triples.append((n, rel, raw))
+        raw_map[n] = (rel, raw)
         d = inspect_detailed(raw, rhythm=rhythm)
         entry = {'chapter': n, 'cid': cid(n), 'file': rel, **d}
         if not args.no_text:
@@ -931,31 +1797,42 @@ def report(book: Path, args) -> int:
     volumes_data = []
     outline_dir = book / '大纲'
     if outline_dir.is_dir():
-        for vp in sorted(outline_dir.glob('*卷*.md')):
+        for vp in sorted(outline_dir.glob('*卷*.md'), key=_volume_sort_key):
             if vp.is_file():
                 raw_v = read(vp)
+                sort_k = _volume_sort_key(vp)
                 volumes_data.append({
                     'file': vp.relative_to(book).as_posix(),
+                    'volume_num': sort_k[1] if sort_k[0] == 0 else None,
                     'raw': raw_v,
                     'acts': _parse_md_table(raw_v),
                 })
 
-    overflow = scan_overflow_refs(book, max_ch)
+    include_future = str(cfg.get('status', '')).strip() == '已完本'
+    overflow = scan_overflow_refs(book, max_ch, include_future_plans=include_future)
     seams = analyze_seams(raw_pairs)
     voice_rules = parse_locked_voice_rules(book)
     voice_issues = analyze_voice_drift(raw_triples, voice_rules)
 
+    gate_path = _resolve_style_gate(book, args, cfg)
+    style_drift_res = analyze_style_drift(book, files, cfg, gate_path=gate_path, chapter_raws=raw_map)
+
+    target_w = cfg.get('target_chapter_words')
+    daily_t = cfg.get('daily_target')
+    pub_ch = cfg.get('published_chapter')
+
     payload = {
         'schema': 'fanqie-novel-studio-report/v2',
+        'tool_version': '2.1.0',
         'generated_at': _dt.datetime.now().isoformat(timespec='seconds'),
         'book': {
             'title': cfg.get('title') or book.name,
             'genre': cfg.get('genre') or '未标注题材',
             'rhythm': rhythm,
             'perspective': cfg.get('perspective') or '未标注视角',
-            'target_chapter_words': cfg.get('target_chapter_words', 2200),
-            'daily_target': cfg.get('daily_target', 4000),
-            'published_chapter': cfg.get('published_chapter', 0),
+            'target_chapter_words': target_w if isinstance(target_w, int) and target_w > 0 else 2200,
+            'daily_target': daily_t if isinstance(daily_t, int) and daily_t > 0 else 4000,
+            'published_chapter': pub_ch if isinstance(pub_ch, int) else 0,
         },
         'missing': missing,
         'chapters': chapter_rows,
@@ -969,6 +1846,7 @@ def report(book: Path, args) -> int:
         'overflow_refs': overflow,
         'seam_issues': seams,
         'voice_issues': voice_issues,
+        'style_drift': style_drift_res,
     }
 
     dest = in_book(book, args.out)
@@ -986,6 +1864,14 @@ def report(book: Path, args) -> int:
         raise NovelError(f'目标报告已存在：{dest}（可更换 --out 或加 --force 覆盖）')
     print(f'已生成工作台数据快照 v2（{len(chapter_rows)} 章，接缝线索 {len(seams)}，声线线索 {len(voice_issues)}）：{dest}')
     return 0
+
+
+def _yaml_scalar(val: str) -> str:
+    s = str(val)
+    if not s or s != s.strip() or any(ch in s for ch in (':', '#', '"', "'", '\n', '\r')) or s[0] in '-?[]{}&*!|>%@`':
+        escaped = s.replace('\\', '\\\\').replace('"', '\\"')
+        return f'"{escaped}"'
+    return s
 
 
 def init_book(book: Path, args) -> int:
@@ -1024,15 +1910,17 @@ def init_book(book: Path, args) -> int:
         daily = args.daily or 4000
         cfg_content = (
             '# 作品元信息配置（可选）\n'
-            f'title: {title}\n'
-            f'genre: {genre}\n'
+            f'title: {_yaml_scalar(title)}\n'
+            f'genre: {_yaml_scalar(genre)}\n'
             f'rhythm: {rhythm}\n'
             'perspective: 第三人称限制视角\n'
             'chapters_dir: 正文\n'
+            'total_volumes: 3\n'
             'target_chapter_words: 2200\n'
             f'daily_target: {daily}\n'
             'published_chapter: 0\n'
             'status: 筹备中\n'
+            '# style_gate: 设定/style_gate.json\n'
         )
         cfg_dest.write_text(cfg_content, encoding='utf-8', newline='\n')
         created.append('book.yaml')
@@ -1135,7 +2023,7 @@ def positive_int(value: str) -> int:
 
 
 def main(argv=None):
-    p = argparse.ArgumentParser(description='番茄小说工作室 · 可选文件辅助工具（v2.0.0）')
+    p = argparse.ArgumentParser(description='番茄小说工作室 · 可选文件辅助工具（v2.1.0）')
     p.add_argument('-C', default='.', metavar='作品目录')
     sub = p.add_subparsers(dest='command', required=True)
 
@@ -1178,16 +2066,26 @@ def main(argv=None):
     s_voice.add_argument('--no-config', action='store_true')
     s_voice.add_argument('--json', action='store_true')
 
+    s_style = sub.add_parser('style-drift', help='134 维 Hellinger-Cosine 跨章文风漂移监测（支持 style_gate.json）')
+    s_style.set_defaults(func=style_drift)
+    s_style.add_argument('chapters', nargs='?', help='C001-C020；默认全范围')
+    s_style.add_argument('--dir', default=None)
+    s_style.add_argument('--gate', default=None, help='style_gate.json 路径（默认 设定/style_gate.json 或开篇自建基线）')
+    s_style.add_argument('--baseline-chapters', default=None, help='无外部 gate 时手动指定自建基线章节范围，如 C001-C008')
+    s_style.add_argument('--no-config', action='store_true')
+    s_style.add_argument('--json', action='store_true')
+
     s_trace = sub.add_parser('trace', help='跨文件关键词检索')
     s_trace.set_defaults(func=trace)
     s_trace.add_argument('word')
     s_trace.add_argument('--keyword', action='append', default=[])
     s_trace.add_argument('--dir', action='append')
 
-    s_audit = sub.add_parser('audit-refs', help='扫描设定/大纲/记忆中大于最大章号的溢出旧章号')
+    s_audit = sub.add_parser('audit-refs', help='扫描大于最大章号的异常溢出旧章号')
     s_audit.set_defaults(func=audit_refs)
     s_audit.add_argument('--dir', default=None, help='正文目录')
     s_audit.add_argument('--max-chapter', type=positive_int, default=None, help='手动指定最大章号')
+    s_audit.add_argument('--mode', choices=['serialized', 'complete'], default=None, help='连载期跳过大纲与伏笔未来计划；完本模式全库扫描')
     s_audit.add_argument('--no-config', action='store_true')
     s_audit.add_argument('--json', action='store_true')
 
@@ -1195,7 +2093,10 @@ def main(argv=None):
     s_verify.set_defaults(func=verify_pack)
     s_verify.add_argument('--dir', default=None, help='正文目录')
     s_verify.add_argument('--exported', default=None, help='待核验的导出 TXT 路径（相对作品目录）')
+    s_verify.add_argument('--mode', choices=['serialized', 'complete'], default=None, help='serialized 或 complete 审计模式')
     s_verify.add_argument('--rhythm', choices=VALID_RHYTHMS, default=None)
+    s_verify.add_argument('--check-style', action='store_true', help='联动 style-drift 校验 134 维文风是否发生严重漂移')
+    s_verify.add_argument('--gate', default=None, help='配合 --check-style 指定 style_gate.json 路径')
     s_verify.add_argument('--no-config', action='store_true')
     s_verify.add_argument('--json', action='store_true')
 
@@ -1204,6 +2105,7 @@ def main(argv=None):
     s_report.add_argument('--dir', default=None, help='正文目录')
     s_report.add_argument('--out', default='导出/workbench-report.json')
     s_report.add_argument('--rhythm', choices=VALID_RHYTHMS, default=None)
+    s_report.add_argument('--gate', default=None, help='可选 style_gate.json 路径')
     s_report.add_argument('--no-text', action='store_true', help='仅导出指标，不内嵌正文全文')
     s_report.add_argument('--no-config', action='store_true')
     s_report.add_argument('--force', action='store_true', help='允许覆盖已有 JSON 报告')

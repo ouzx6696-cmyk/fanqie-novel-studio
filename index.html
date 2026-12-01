@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>番茄小说工作室 v2.0 · 编辑部可视化工作台</title>
+  <title>番茄小说工作室 v2.1 · 编辑部可视化工作台</title>
   <meta name="description" content="番茄小说工作室零依赖单文件可视化工作台：项目全景与优化路线图、同源书稿质检与接缝声线体检、卷幕章大纲与热账伏笔、技法范例检索、双稿盲评与六维评分卡。" />
   <style>
     :root {
@@ -651,14 +651,14 @@
 
       <nav class="nav-section">
         <div class="nav-label">编辑部工作台</div>
-        <button class="nav-item active" data-view="overview" type="button">
+        <button class="nav-item" data-view="overview" type="button">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true">
             <rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/>
             <rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/>
           </svg>
           <span>项目全景与路线图</span>
         </button>
-        <button class="nav-item" data-view="qa" type="button">
+        <button class="nav-item active" data-view="qa" type="button">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true">
             <path d="M3 3v18h18"/><path d="M7 15l4-4 3 3 5-6"/>
           </svg>
@@ -703,7 +703,7 @@
           <div class="breadcrumb" aria-label="当前位置">
             <span class="breadcrumb-root">番茄小说工作室</span>
             <span class="breadcrumb-root" aria-hidden="true">/</span>
-            <span class="breadcrumb-current" id="breadcrumbCurrent">项目全景与优化路线图</span>
+            <span class="breadcrumb-current" id="breadcrumbCurrent">书稿质检仪表盘</span>
           </div>
         </div>
         <button class="btn-primary" id="btnLoadFolder" type="button">
@@ -734,7 +734,7 @@
     <div class="drawer-issues" id="drawerIssues"></div>
     <div class="drawer-body" id="drawerBody"></div>
     <div class="drawer-foot">
-      以上仅为与 scripts/novel.py v2.0.0 同源的机械检查线索，不代表文学质量、事实连续性或发布验收；审改须回到上下文实读判断。
+      以上仅为与 scripts/novel.py v2.1.0 同源的机械检查线索，不代表文学质量、事实连续性或发布验收；审改须回到上下文实读判断。
     </div>
   </aside>
 
@@ -745,17 +745,27 @@
     'use strict';
 
     // =========================================================================
-    // 1. Same-Source Mechanical QA, Seam & Voice Engine (Parity with novel.py v2.0)
+    // 1. Same-Source Mechanical QA, Seam, Voice & 134-Dim Stylometry Engine (v2.1.0)
     // =========================================================================
-    const HAN_RE = /[\u3400-\u4dbf\u4e00-\u9fff]/g;
-    const FANQIE_RE = /[\u3400-\u4dbf\u4e00-\u9fff\u3001-\u303f\uff01-\uff5e0-9A-Za-z—…·“”‘’「」『』《》〈〉【】（）().,!?;:\-'"]/g;
+    const HAN_RE = /[\u3400-\u4dbf\u4e00-\u9fff\u{20000}-\u{2fa1f}]/gu;
+    const FANQIE_RE = /[\u3400-\u4dbf\u4e00-\u9fff\u{20000}-\u{2fa1f}\u3001-\u303f\uff01-\uff5e0-9A-Za-z—…·“”‘’「」『』《》〈〉【】（）().,!?;:\-'"]/gu;
     const CN_NUM_CHARS = '零〇一二两三四五六七八九十百千万';
     const CHAPTER_STEM_RE = new RegExp(`^(?:C?(\\d{1,5})(?:[\\s_：:、.-].*)?|第\\s*(\\d{1,5}|[${CN_NUM_CHARS}]+)\\s*[章节回](?:[\\s_：:、.-].*)?)$`, 'i');
-    const TITLE_LINE_RE = new RegExp(`^\\s*(?:#{1,6}\\s*)?(?:C\\d{1,5}(?!\\d)|第\\s*[${CN_NUM_CHARS}0-9]+\\s*[章节回])\\s*[:：、.\\-]?\\s*(.*)$`, 'i');
-    const CHAPTER_REF_RE = new RegExp(`(?<![A-Za-z0-9_])C(\\d{1,5})(?!\\d)|第\\s*(\\d{1,5}|[${CN_NUM_CHARS}]+)\\s*[章节回]`, 'gi');
-    const SENTENCE_END_RE = /[。！？…]/;
-    const SENTENCE_SPLIT_RE = /(?<=[。！？…\n])/;
+    const TITLE_LINE_RE = new RegExp(`^\\s*(?:#{1,6}\\s*(?:C\\d{1,5}(?!\\d)|第\\s*[${CN_NUM_CHARS}0-9]+\\s*[章节回])\\s*[:：、.\\-]?\\s*(.*)|(?:C\\d{1,5}(?!\\d)|第\\s*[${CN_NUM_CHARS}0-9]+\\s*[章节回])(?:\\s*[:：、.\\-]\\s*|\\s+|$)\\s*(.*))$`, 'i');
+    const CHAPTER_REF_RE = new RegExp(`(?<![A-Za-z0-9_\\u4e00-\\u9fff])C(\\d{1,5})(?!\\d)|第\\s*(\\d{1,5}|[${CN_NUM_CHARS}]+)\\s*[章回]`, 'gi');
+    const PROSE_SENT_SPLIT_RE = /[。！？!?]+[”」』"'’]*|\n+/;
+    const SEAM_SENT_SPLIT_RE = /[。！？…!?]+[”」』"'’]*|\n+/;
+    const PROSE_SENT_CONTENT_RE = /[\u4e00-\u9fff\u3400-\u4dbfA-Za-z0-9]/;
     const QUOTES_RE = /“[^”\n]*”|「[^」\n]*」|『[^』\n]*』|"[^"\n]*"/g;
+    const INNER_DIALOGUE_PUNC_RE = /[，。！？、；：…—,.!?;:]/;
+    const DIALOGUE_TAG_ADJ_RE = /(?:说道|问道|答道|喝道|冷笑道|笑道|低声道|沉声道|淡淡道|轻声道|冷声道|厉声道|喃喃道|怒道|叹道|叫道|喊道|开口|接话|打断|回道|嘀咕|嘱咐|叮嘱|反问|追问|质问|说|问|答|喊|叫|道)[：:\s]*$/;
+    const NON_SPEAKER_WORDS = new Set([
+      '他', '她', '它', '我', '你', '咱', '这', '那', '谁', '自己', '对方', '那人', '这人', '众人', '几人', '旁人', '两人',
+      '冷笑', '微笑', '轻笑', '苦笑', '嗤笑', '冷哼', '皱眉', '叹气', '叹息', '挑眉', '点头', '摇头',
+      '低声', '沉声', '冷声', '轻声', '厉声', '淡淡', '缓缓', '漫不经心', '面无表情',
+      '开口', '说道', '问道', '答道', '喝道', '喊道', '叫道', '笑骂', '嘀咕', '嘱咐', '叮嘱', '打断', '接话', '反问', '追问', '质问', '说', '问', '答', '道', '喊', '叫', '哼'
+    ]);
+    const SPEAKER_ATTR_RE = /([\u4e00-\u9fff]{2,6}?)\s*(?:冷笑|微笑|轻笑|苦笑|嗤笑|冷哼|皱眉|叹气|叹息|挑眉|点头|摇头|低声|沉声|冷声|轻声|厉声|淡淡|缓缓|漫不经心|面无表情)?\s*(?:地)?\s*(?:开口|说道|问道|答道|喝道|喊道|叫道|笑骂|嘀咕|嘱咐|叮嘱|打断|接话|反问|追问|质问|说|问|答|道|喊|叫|哼)[：:，,\s]*$/;
     const RESIDUE_RE = /<!--|^\s*(?:```|~~~)|\b(?:TODO|TBD|FIXME)\b|【\s*(?:待补|待写|待续|待修改|施工|占位)[^】]*】|\[\s*(?:待补|待写|占位)[^\]]*\]/i;
     const PUNCT_RE = /？。|！。|——。|(?<![\u4e00-\u9fff])(?:轰+|咔嚓|砰|轰隆+|嗡|铮|当|嗤|噗嗤|噗|啪|咚|哗啦|唰)。/;
     const BOLD_RE = /\*\*[^*\n]+\*\*|__[^_\n]+__/;
@@ -764,7 +774,8 @@
     const AI_CLICHE_CUES = [
       '指节发白', '指节泛白', '指节捏得发白', '喉结滚动', '喉结上下滚动',
       '瞳孔微缩', '瞳孔骤缩', '嘴角勾起一抹', '空气仿佛凝固', '空气安静了两秒',
-      '茶已经凉了', '寒潭波澜', '坚冰悄然融化'
+      '茶已经凉了', '寒潭波澜', '坚冰悄然融化', '深吸一口气', '心中五味杂陈',
+      '眼神闪烁着复杂的光芒', '不禁陷入了沉思', '一时间竟不知该如何开口'
     ];
     const PSEUDO_HOOK_CUES = [
       '风暴即将拉开序幕', '更大的风暴即将拉开序幕', '大战，一触即发',
@@ -780,6 +791,7 @@
 
     const WALL_LIMIT = 180;
     const EXCL_HIGH_LIMIT = 12.0;
+    const FAST_DIALOGUE_MAX_PCT = 50.0;
     const SEAM_OVERLAP_THRESHOLD = 0.30;
     const SEAM_MIN_SHARED = 4;
 
@@ -819,9 +831,10 @@
           const m = lines[i].match(TITLE_LINE_RE);
           if (m) {
             const isHeading = stripped.startsWith('#');
-            const looksLikeTitle = stripped.length <= 40 && !SENTENCE_END_RE.test(stripped);
+            const looksLikeTitle = stripped.length <= 40 && !stripped.includes('。') && !stripped.includes('……');
             if (isHeading || looksLikeTitle) {
-              return { title: m[1].trim(), body: lines.slice(i + 1).join('\n'), offset: i + 2 };
+              const titleTxt = (m[1] !== undefined ? m[1] : (m[2] || '')).trim();
+              return { title: titleTxt, body: lines.slice(i + 1).join('\n'), offset: i + 2 };
             }
           }
           break;
@@ -830,22 +843,59 @@
       return { title: '', body: lines.join('\n'), offset: 1 };
     }
 
+    function iterDialogueQuotes(text) {
+      const out = [];
+      const re = new RegExp(QUOTES_RE.source, 'g');
+      let m;
+      while ((m = re.exec(text)) !== null) {
+        const raw = m[0];
+        const inner = raw.slice(1, -1).trim();
+        if (!inner) continue;
+        const start = m.index, end = m.index + raw.length;
+        const ls = text.lastIndexOf('\n', start - 1) + 1;
+        let le = text.indexOf('\n', end);
+        if (le === -1) le = text.length;
+        const leftInline = text.slice(ls, start).trim();
+        const rightInline = text.slice(end, le).trim();
+        if (inner.length <= 5 && !INNER_DIALOGUE_PUNC_RE.test(inner) && leftInline && rightInline) {
+          const leftW = text.slice(Math.max(ls, start - 12), start);
+          const rightW = text.slice(end, Math.min(le, end + 12));
+          if (!DIALOGUE_TAG_ADJ_RE.test(leftW) && !/^\s*(?:他|她|它|我|你)?\s*(?:道|说|问|答)/.test(rightW)) {
+            continue;
+          }
+        }
+        out.push({ start, end, text: raw });
+      }
+      return out;
+    }
+
+    function splitProseSentences(text) {
+      return text.split(PROSE_SENT_SPLIT_RE).map(s => s.trim()).filter(s => s && PROSE_SENT_CONTENT_RE.test(s));
+    }
+
     function inspectChapter(rawText, rhythm = 'fast') {
+      const normLines = rawText.replace(/\r\n/g, '\n').replace(/\r/g, '\n').split('\n');
       const { title, body, offset } = splitTitle(rawText);
       const han = countHan(body);
       const fanqie = countFanqie(body);
       let quotedHan = 0;
-      const qMatches = body.match(QUOTES_RE);
-      if (qMatches) for (const q of qMatches) quotedHan += countHan(q);
+      for (const q of iterDialogueQuotes(body)) quotedHan += countHan(q.text);
       const quotedPct = Number(((quotedHan * 100) / Math.max(han, 1)).toFixed(1));
 
       const hard = [], hints = [], longParagraphs = [];
+      for (let leadNo = 1; leadNo < offset; leadNo++) {
+        const leadLine = normLines[leadNo - 1] || '';
+        if (RESIDUE_RE.test(leadLine)) hard.push({ line: leadNo, type: 'residue', message: `第${leadNo}行疑似施工残留` });
+        if (BOLD_RE.test(leadLine)) hints.push({ line: leadNo, type: 'bold', message: `第${leadNo}行粗体标记待复核` });
+      }
       if (!body.trim()) hard.push({ line: offset, type: 'empty', message: '空稿' });
 
+      const sentsWithLn = [];
       body.split('\n').forEach((line, idx) => {
         const lineNo = offset + idx;
         const stripped = line.trim();
         if (!stripped) return;
+        for (const st of splitProseSentences(line)) sentsWithLn.push([lineNo, st]);
         if (RESIDUE_RE.test(line)) hard.push({ line: lineNo, type: 'residue', message: `第${lineNo}行疑似施工残留` });
         if (PUNCT_RE.test(line)) hints.push({ line: lineNo, type: 'punct', message: `第${lineNo}行标点待复核` });
         if (BOLD_RE.test(line)) hints.push({ line: lineNo, type: 'bold', message: `第${lineNo}行粗体标记待复核` });
@@ -862,14 +912,37 @@
         for (const cue of PSEUDO_HOOK_CUES) if (narrative.includes(cue)) hints.push({ line: lineNo, type: 'pseudo_hook', message: `第${lineNo}行预告片式伪钩子线索（${cue}）` });
       });
 
+      if (sentsWithLn.length >= 6) {
+        const slens = sentsWithLn.map(x => x[1].length);
+        let flatHit = false;
+        for (let i = 0; i <= slens.length - 6; i++) {
+          const win = slens.slice(i, i + 6);
+          const meanW = win.reduce((a, b) => a + b, 0) / 6;
+          const varW = win.reduce((a, x) => a + (x - meanW) ** 2, 0) / 6;
+          if (win.every(x => x >= 15 && x <= 30) && Math.sqrt(varW) < 3.2) {
+            hints.push({ line: sentsWithLn[i][0], type: 'rhythm_flatness', message: `第${sentsWithLn[i][0]}行附近句长节奏均质（连续6句均长 ${meanW.toFixed(1)} 字低方差，防节拍器 AI 腔）` });
+            flatHit = true;
+            break;
+          }
+        }
+        if (!flatHit && slens.length >= 12) {
+          const meanAll = slens.reduce((a, b) => a + b, 0) / slens.length;
+          const stdAll = Math.sqrt(slens.reduce((a, x) => a + (x - meanAll) ** 2, 0) / slens.length);
+          const cvAll = stdAll / Math.max(meanAll, 1);
+          if (meanAll >= 15 && cvAll < 0.22) {
+            hints.push({ line: sentsWithLn[0][0], type: 'rhythm_flatness', message: `全章句长过度均质（CV=${cvAll.toFixed(2)}，缺少长短句错落起伏）` });
+          }
+        }
+      }
+
       const exclCount = (body.match(/[！!]/g) || []).length;
       const exclPer1k = Number(((exclCount * 1000) / Math.max(han, 1)).toFixed(1));
-      if (han >= 2000 && exclPer1k === 0) hints.push({ line: null, type: 'zero_excl', message: '长章零感叹号（核对是否过度压平情绪）' });
+      if (han >= 2000 && exclCount === 0) hints.push({ line: null, type: 'zero_excl', message: '长章零感叹号（核对是否过度压平情绪）' });
       else if (han >= 500 && exclPer1k > EXCL_HIGH_LIMIT) hints.push({ line: null, type: 'high_excl', message: `感叹号高密（${exclPer1k.toFixed(1)}/千字，超过 ${EXCL_HIGH_LIMIT}/千字复核线）` });
 
       if (rhythm === 'fast' && han >= 1000) {
         if (quotedPct < 18.0) hints.push({ line: null, type: 'low_dialogue', message: `快爽档纯对话占比偏低（${quotedPct.toFixed(1)}%，核对是否滑向纯旁白战报）` });
-        else if (quotedPct > 55.0) hints.push({ line: null, type: 'high_dialogue', message: `快爽档对话占比偏高（${quotedPct.toFixed(1)}%，核对是否缺少现场动作支撑）` });
+        else if (quotedPct > FAST_DIALOGUE_MAX_PCT) hints.push({ line: null, type: 'high_dialogue', message: `快爽档对话占比偏高（${quotedPct.toFixed(1)}%，超过 ${FAST_DIALOGUE_MAX_PCT}% 复核线，核对是否缺少现场动作支撑）` });
       }
       return { title, han, fanqie, quoted_pct: quotedPct, excl_per_1k: exclPer1k, long_paragraphs: longParagraphs, hard, hints };
     }
@@ -882,7 +955,7 @@
     }
 
     function edgeSentences(body, takeLast, n = 3) {
-      const sents = body.split(SENTENCE_SPLIT_RE).map(s => s.trim()).filter(s => countHan(s) >= 4);
+      const sents = body.split(SEAM_SENT_SPLIT_RE).map(s => s.trim()).filter(s => countHan(s) >= 4);
       const picked = takeLast ? sents.slice(-n) : sents.slice(0, n);
       return picked.join(' ');
     }
@@ -908,85 +981,593 @@
             to_cid: c2.cid,
             overlap: Number(ratio.toFixed(2)),
             shared_terms: shared.slice(0, 8),
-            tail_snippet: tail.slice(-80),
-            head_snippet: head.slice(0, 80)
+            tail_snippet: tail.slice(-90),
+            head_snippet: head.slice(0, 90)
           });
         }
       }
       return issues;
     }
 
-    function parseLockedVoiceRules(charMdText) {
+    function extractCharAliases(name) {
+      return String(name || '').split(/[（(）)/、,，\s]+/).map(p => p.trim()).filter(p => p.length >= 2 && p !== '未命名角色');
+    }
+
+    function parseLockedVoiceRules(charDocsOrText) {
+      const docs = Array.isArray(charDocsOrText)
+        ? charDocsOrText
+        : (charDocsOrText ? [{ path: '设定/人物.md', text: charDocsOrText }] : []);
       const rules = [];
-      if (!charMdText) return rules;
-      let currentChar = '未命名角色';
-      for (const line of charMdText.replace(/\r\n/g, '\n').split('\n')) {
-        const h = line.match(/^\s*##\s+(.+)$/);
-        if (h) { currentChar = h[1].trim(); continue; }
-        const m = line.match(/专属自称[：:]\s*([^\s（(]+)\s*[（(]禁用[：:]\s*([^）)]+)[）)]/);
-        if (m) {
-          const forbidden = m[2].split(/[、,，/\s]+/).map(x => x.trim()).filter(Boolean);
-          if (m[1].trim() && forbidden.length) {
-            rules.push({ character: currentChar, canonical: m[1].trim(), forbidden });
+      const seen = new Set();
+      for (const doc of docs) {
+        const stem = (doc.path || '').split('/').pop().replace(/\.md$/i, '');
+        let currentChar = (doc.path || '').includes('设定/人物/') && stem ? stem : '未命名角色';
+        const rawDoc = String(doc.text || '').replace(/\r\n/g, '\n').replace(/<!--[\s\S]*?-->/g, '');
+        for (const line of rawDoc.split('\n')) {
+          const h = line.match(/^\s*#{1,2}\s+(.+)$/);
+          if (h) {
+            const heading = h[1].trim();
+            if (heading !== '人物档案' && heading !== '角色档案' && heading !== '人物姓名（别称）') currentChar = heading;
+            continue;
+          }
+          const cleanedLine = line.replace(/`[^`]*`/g, '');
+          const m = cleanedLine.match(/专属自称[：:]\s*([^\s（(]+)\s*[（(]禁用[：:]\s*([^）)]+)[）)]/);
+          if (m) {
+            const canonical = m[1].trim();
+            const forbidden = m[2].split(/[、,，/\s]+/).map(x => x.trim()).filter(Boolean);
+            const sig = `${currentChar}|${canonical}|${forbidden.join(',')}`;
+            if (canonical && forbidden.length && !seen.has(sig)) {
+              seen.add(sig);
+              rules.push({ character: currentChar, canonical, forbidden });
+            }
           }
         }
       }
       return rules;
     }
 
+    function sameTurnSpeaker(line, quoteStart) {
+      let lastQEnd = 0;
+      const qRe = new RegExp(QUOTES_RE.source, 'g');
+      let pq;
+      while ((pq = qRe.exec(line)) !== null) {
+        if (pq.index + pq[0].length <= quoteStart) lastQEnd = pq.index + pq[0].length;
+      }
+      return line.slice(lastQEnd, quoteStart);
+    }
+
+    function explicitNamedSpeaker(sameTurnCtx) {
+      const parts = String(sameTurnCtx || '').split(/[。！？；]/);
+      const tail = parts[parts.length - 1] || '';
+      const sm = tail.match(SPEAKER_ATTR_RE);
+      if (!sm) return null;
+      const cand = sm[1].trim();
+      if (NON_SPEAKER_WORDS.has(cand) || cand.length < 2) return null;
+      if ('他她它我你这那'.includes(cand[0])) return null;
+      return cand;
+    }
+
     function analyzeVoiceDrift(chapters, lockedRules = []) {
       const findings = [];
       const withText = chapters.filter(c => typeof c.text === 'string' && c.text);
 
+      const canonicalOwners = new Map();
       for (const rule of lockedRules) {
+        const can = String(rule.canonical || '').trim();
+        const aliases = extractCharAliases(rule.character);
+        if (can && aliases.length) {
+          if (!canonicalOwners.has(can)) canonicalOwners.set(can, []);
+          canonicalOwners.get(can).push(...aliases);
+        }
+      }
+
+      for (const rule of lockedRules) {
+        const targetChar = String(rule.character || '').trim();
+        const targetAliases = extractCharAliases(targetChar);
         for (const ch of withText) {
           ch.text.split('\n').forEach((line, idx) => {
-            for (const bad of rule.forbidden) {
-              if (line.includes(bad)) {
-                findings.push({
-                  kind: 'locked_violation',
-                  chapter: ch.chapter,
-                  cid: ch.cid,
-                  file: ch.file,
-                  line: idx + 1,
-                  character: rule.character,
-                  expected: rule.canonical,
-                  found: bad,
-                  snippet: line.trim().slice(0, 110)
-                });
+            const qRe = new RegExp(QUOTES_RE.source, 'g');
+            let qm;
+            while ((qm = qRe.exec(line)) !== null) {
+              const qtxt = qm[0];
+              const ctx = sameTurnSpeaker(line, qm.index);
+              if (!(targetAliases.length && targetAliases.some(al => ctx.includes(al)))) {
+                const explicitSpk = explicitNamedSpeaker(ctx);
+                if (explicitSpk && (!targetAliases.length || targetAliases.every(al => !al.includes(explicitSpk) && !explicitSpk.includes(al)))) {
+                  continue;
+                }
+              }
+              for (const bad of rule.forbidden) {
+                if (qtxt.includes(bad)) {
+                  findings.push({
+                    kind: 'locked_violation',
+                    chapter: ch.chapter,
+                    cid: ch.cid,
+                    file: ch.file,
+                    line: idx + 1,
+                    character: rule.character,
+                    expected: rule.canonical,
+                    found: bad,
+                    snippet: line.trim().slice(0, 120)
+                  });
+                }
               }
             }
           });
         }
       }
 
-      for (const [a, b] of DEFAULT_VOICE_PAIRS) {
+      for (const [termA, termB] of DEFAULT_VOICE_PAIRS) {
+        const ownersA = canonicalOwners.get(termA) || [];
+        const ownersB = canonicalOwners.get(termB) || [];
+        const setA = new Set(ownersA), setB = new Set(ownersB);
+        if (ownersA.length && ownersB.length && (setA.size !== setB.size || [...setA].some(x => !setB.has(x)))) {
+          continue;
+        }
         const hitsA = [], hitsB = [];
         for (const ch of withText) {
           ch.text.split('\n').forEach((line, idx) => {
-            if (line.includes(a)) hitsA.push({ ch, line: idx + 1, snippet: line.trim().slice(0, 100) });
-            if (line.includes(b)) hitsB.push({ ch, line: idx + 1, snippet: line.trim().slice(0, 100) });
+            const qRe = new RegExp(QUOTES_RE.source, 'g');
+            let qm;
+            while ((qm = qRe.exec(line)) !== null) {
+              const qtxt = qm[0];
+              const ctx = sameTurnSpeaker(line, qm.index);
+              const spk = explicitNamedSpeaker(ctx);
+              if (qtxt.includes(termA)) {
+                if (!(spk && ownersA.length && ownersA.some(al => al.includes(spk) || spk.includes(al)))) {
+                  hitsA.push({ ch, line: idx + 1, snippet: line.trim().slice(0, 100) });
+                }
+              }
+              if (qtxt.includes(termB)) {
+                if (!(spk && ownersB.length && ownersB.some(al => al.includes(spk) || spk.includes(al)))) {
+                  hitsB.push({ ch, line: idx + 1, snippet: line.trim().slice(0, 100) });
+                }
+              }
+            }
           });
         }
         if (hitsA.length && hitsB.length) {
           const minIsB = hitsB.length <= hitsA.length;
           const minority = minIsB ? hitsB : hitsA;
-          for (const h of minority.slice(0, 8)) {
+          for (const h of minority.slice(0, 10)) {
             findings.push({
               kind: 'pair_drift',
               chapter: h.ch.chapter,
               cid: h.ch.cid,
               file: h.ch.file,
               line: h.line,
-              character: `${a}/${b} 混用复核`,
-              expected: minIsB ? a : b,
-              found: minIsB ? b : a,
+              character: `${termA}/${termB} 混用复核`,
+              expected: minIsB ? termA : termB,
+              found: minIsB ? termB : termA,
               snippet: h.snippet
             });
           }
         }
       }
       return findings;
+    }
+
+    // 134-Dim Stylometry & Drift Engine (Parity with novel.py & aps_core/stylometry.py)
+    const STYLE_FW2_TERMS = [
+      '不是', '而是', '不过', '只是', '但是', '然而', '可是', '却也',
+      '倒是', '居然', '竟然', '原来', '仿佛', '似乎', '宛若', '犹如',
+      '如同', '未尝', '颇为', '终究', '毕竟', '未免', '大抵', '无非',
+      '而已', '罢了', '于是', '随即', '紧接着', '与此同时', '其实', '虽然',
+      '尽管', '哪怕', '只要', '只有', '如果', '若是', '倘若', '既然',
+      '因为', '所以', '而且', '并且', '甚至', '反而', '究竟', '难道'
+    ];
+    const STYLE_FW1_CHARS = [...'的了着过地得把被将向往从在于与和跟同却倒便就才竟又也还仍再更最很颇甚略微只仅都皆乃亦岂何呢吗吧啊呀'];
+    const STYLE_PUNC_SPEC = [
+      ['COM', '逗号'], ['PER', '句号'], ['EXC', '感叹号'], ['QST', '问号'],
+      ['SEM', '分号'], ['COL', '冒号'], ['ENU', '顿号'], ['ELL', '省略号'],
+      ['DSH', '破折号'], ['QOP', '开引号'], ['QCL', '闭引号']
+    ];
+    const STYLE_PUNC_TOKENS = STYLE_PUNC_SPEC.map(x => x[0]);
+    const STYLE_PUNC_NAME_MAP = Object.fromEntries(STYLE_PUNC_SPEC);
+    const STYLE_PUNC_BIGRAMS = [
+      'COM>COM', 'COM>PER', 'PER>QOP', 'QCL>PER', 'QCL>QOP',
+      'COL>QOP', 'COM>QOP', 'PER>PER', 'QST>QCL', 'EXC>QCL',
+      'PER>DSH', 'COM>DSH', 'ELL>QCL', 'QCL>COM', 'COM>SEM',
+      'PER>COM', 'QCL>QST'
+    ];
+    const STYLE_SLEN_BUCKETS = [
+      [5, '极短句(1-5字)'], [10, '短句(6-10字)'], [15, '中短句(11-15字)'], [22, '常中句(16-22字)'],
+      [30, '中长句(23-30字)'], [42, '长句(31-42字)'], [60, '超长句(43-60字)'], [1e9, '极长句(61+字)']
+    ];
+    const STYLE_BLOCK_WEIGHTS = { fw2: 0.25, fw1: 0.30, punc: 0.25, slen: 0.20 };
+    const STYLE_FW2_RE = new RegExp([...STYLE_FW2_TERMS].sort((a, b) => b.length - a.length).join('|'), 'g');
+    const STYLE_FW1_SET = new Set(STYLE_FW1_CHARS);
+    const STYLE_PUNC_STREAM_RE = /…+|\.{3,}|—+|--+|[，,。！!？?；;：:、“「『”」』"]/g;
+
+    function shortRanges(nums) {
+      const runs = [];
+      for (const n of Array.from(new Set(nums)).sort((a, b) => a - b)) {
+        if (runs.length && runs[runs.length - 1][1] + 1 === n) runs[runs.length - 1][1] = n;
+        else runs.push([n, n]);
+      }
+      return runs.map(([a, b]) => a === b ? cid(a) : `${cid(a)}-${cid(b)}`).join('、');
+    }
+
+    function styleFeatureLabel(key) {
+      if (key.startsWith('fw2:')) return `虚词「${key.slice(4)}」`;
+      if (key.startsWith('fw1:')) return `功能字「${key.slice(4)}」`;
+      if (key.startsWith('punc:')) {
+        const code = key.slice(5);
+        return STYLE_PUNC_NAME_MAP[code] || code;
+      }
+      if (key.startsWith('punc2:')) {
+        const idx = key.indexOf('>', 6);
+        const left = idx === -1 ? key.slice(6) : key.slice(6, idx);
+        const right = idx === -1 ? '' : key.slice(idx + 1);
+        return `标点转移[${STYLE_PUNC_NAME_MAP[left] || left}→${STYLE_PUNC_NAME_MAP[right] || right}]`;
+      }
+      if (key === 'slen:burstiness') return '相邻句长跃变率(Burstiness)';
+      if (key === 'slen:stability') return '相邻句长平稳度';
+      if (key.startsWith('slen:b')) {
+        const bi = parseInt(key.slice(6), 10);
+        return Number.isInteger(bi) && STYLE_SLEN_BUCKETS[bi] ? STYLE_SLEN_BUCKETS[bi][1] : key;
+      }
+      return key;
+    }
+
+    function mapStylePuncToken(tok, asciiOpen) {
+      if (tok.startsWith('…') || tok.startsWith('...')) return ['ELL', asciiOpen];
+      if (tok.startsWith('—') || tok.startsWith('--')) return ['DSH', asciiOpen];
+      if (tok === '，' || tok === ',') return ['COM', asciiOpen];
+      if (tok === '。') return ['PER', asciiOpen];
+      if (tok === '！' || tok === '!') return ['EXC', asciiOpen];
+      if (tok === '？' || tok === '?') return ['QST', asciiOpen];
+      if (tok === '；' || tok === ';') return ['SEM', asciiOpen];
+      if (tok === '：' || tok === ':') return ['COL', asciiOpen];
+      if (tok === '、') return ['ENU', asciiOpen];
+      if (tok === '“' || tok === '「' || tok === '『') return ['QOP', asciiOpen];
+      if (tok === '”' || tok === '」' || tok === '』') return ['QCL', asciiOpen];
+      if (tok === '"') return [asciiOpen ? 'QCL' : 'QOP', !asciiOpen];
+      return ['COM', asciiOpen];
+    }
+
+    function extractStyleCounts(text) {
+      const clean = splitTitle(text).body;
+      const totalChars = clean.replace(/\s+/g, '').length;
+      const fw2 = Object.fromEntries(STYLE_FW2_TERMS.map(t => [t, 0]));
+      if (clean) {
+        for (const m of clean.matchAll(STYLE_FW2_RE)) fw2[m[0]] = (fw2[m[0]] || 0) + 1;
+      }
+      const fw1 = Object.fromEntries(STYLE_FW1_CHARS.map(c => [c, 0]));
+      for (const ch of clean) if (STYLE_FW1_SET.has(ch)) fw1[ch] += 1;
+
+      const puncStream = [];
+      let asciiOpen = false;
+      for (const m of clean.matchAll(STYLE_PUNC_STREAM_RE)) {
+        const [code, nextOpen] = mapStylePuncToken(m[0], asciiOpen);
+        asciiOpen = nextOpen;
+        puncStream.push(code);
+      }
+      const punc1 = Object.fromEntries(STYLE_PUNC_TOKENS.map(p => [p, 0]));
+      for (const code of puncStream) punc1[code] = (punc1[code] || 0) + 1;
+      const allowedBg = new Set(STYLE_PUNC_BIGRAMS);
+      const punc2 = Object.fromEntries(STYLE_PUNC_BIGRAMS.map(bg => [bg, 0]));
+      for (let i = 0; i < puncStream.length - 1; i++) {
+        const bg = `${puncStream[i]}>${puncStream[i + 1]}`;
+        if (allowedBg.has(bg)) punc2[bg] += 1;
+      }
+
+      const sents = splitProseSentences(clean);
+      const slenBuckets = new Array(STYLE_SLEN_BUCKETS.length).fill(0);
+      const sentLens = sents.map(s => s.length);
+      let sentLenSum = 0;
+      for (const slen of sentLens) {
+        sentLenSum += slen;
+        for (let b = 0; b < STYLE_SLEN_BUCKETS.length; b++) {
+          if (slen <= STYLE_SLEN_BUCKETS[b][0]) { slenBuckets[b] += 1; break; }
+        }
+      }
+      let burstDiffSum = 0;
+      for (let i = 0; i < sentLens.length - 1; i++) burstDiffSum += Math.abs(sentLens[i + 1] - sentLens[i]);
+
+      return { total_chars: totalChars, total_sents: sentLens.length, sent_len_sum: sentLenSum, burst_diff_sum: burstDiffSum, fw2, fw1, punc1, punc2, slen_buckets: slenBuckets };
+    }
+
+    function mergeStyleCounts(countsList) {
+      const merged = {
+        total_chars: 0, total_sents: 0, sent_len_sum: 0, burst_diff_sum: 0,
+        fw2: Object.fromEntries(STYLE_FW2_TERMS.map(t => [t, 0])),
+        fw1: Object.fromEntries(STYLE_FW1_CHARS.map(c => [c, 0])),
+        punc1: Object.fromEntries(STYLE_PUNC_TOKENS.map(p => [p, 0])),
+        punc2: Object.fromEntries(STYLE_PUNC_BIGRAMS.map(bg => [bg, 0])),
+        slen_buckets: new Array(STYLE_SLEN_BUCKETS.length).fill(0)
+      };
+      for (const item of countsList) {
+        merged.total_chars += item.total_chars || 0;
+        merged.total_sents += item.total_sents || 0;
+        merged.sent_len_sum += item.sent_len_sum || 0;
+        merged.burst_diff_sum += item.burst_diff_sum || 0;
+        for (const t of STYLE_FW2_TERMS) merged.fw2[t] += (item.fw2?.[t] || 0);
+        for (const c of STYLE_FW1_CHARS) merged.fw1[c] += (item.fw1?.[c] || 0);
+        for (const p of STYLE_PUNC_TOKENS) merged.punc1[p] += (item.punc1?.[p] || 0);
+        for (const bg of STYLE_PUNC_BIGRAMS) merged.punc2[bg] += (item.punc2?.[bg] || 0);
+        for (let i = 0; i < STYLE_SLEN_BUCKETS.length; i++) merged.slen_buckets[i] += (item.slen_buckets?.[i] || 0);
+      }
+      return merged;
+    }
+
+    function roundD(v, decimals) { return Number(v.toFixed(decimals)); }
+
+    function countsToStyleVector(counts) {
+      const totalChars = Math.max(counts.total_chars || 0, 1);
+      const k1000 = 1000.0 / totalChars;
+      const totalSents = counts.total_sents || 0;
+      const sentLenSum = counts.sent_len_sum || 0;
+      const rawRates = {};
+      const blocks = { fw2: {}, fw1: {}, punc: {}, slen: {} };
+
+      let fw2Sum = 0;
+      for (const t of STYLE_FW2_TERMS) fw2Sum += (counts.fw2[t] || 0);
+      for (const t of STYLE_FW2_TERMS) {
+        const v = counts.fw2[t] || 0;
+        if (fw2Sum > 0) blocks.fw2[`fw2:${t}`] = v / fw2Sum;
+        rawRates[`fw2:${t}`] = roundD(v * k1000, 3);
+      }
+
+      let fw1Sum = 0;
+      for (const c of STYLE_FW1_CHARS) fw1Sum += (counts.fw1[c] || 0);
+      for (const c of STYLE_FW1_CHARS) {
+        const v = counts.fw1[c] || 0;
+        if (fw1Sum > 0) blocks.fw1[`fw1:${c}`] = v / fw1Sum;
+        rawRates[`fw1:${c}`] = roundD(v * k1000, 3);
+      }
+
+      let p1Sum = 0, p2Sum = 0;
+      for (const p of STYLE_PUNC_TOKENS) p1Sum += (counts.punc1[p] || 0);
+      for (const bg of STYLE_PUNC_BIGRAMS) p2Sum += (counts.punc2[bg] || 0);
+      if (p1Sum > 0 && p2Sum > 0) {
+        for (const p of STYLE_PUNC_TOKENS) blocks.punc[`punc:${p}`] = 0.65 * ((counts.punc1[p] || 0) / p1Sum);
+        for (const bg of STYLE_PUNC_BIGRAMS) blocks.punc[`punc2:${bg}`] = 0.35 * ((counts.punc2[bg] || 0) / p2Sum);
+      } else if (p1Sum > 0) {
+        for (const p of STYLE_PUNC_TOKENS) blocks.punc[`punc:${p}`] = (counts.punc1[p] || 0) / p1Sum;
+      }
+      for (const p of STYLE_PUNC_TOKENS) rawRates[`punc:${p}`] = roundD((counts.punc1[p] || 0) * k1000, 3);
+      for (const bg of STYLE_PUNC_BIGRAMS) rawRates[`punc2:${bg}`] = roundD((counts.punc2[bg] || 0) * k1000, 3);
+
+      const meanSlen = totalSents > 0 ? sentLenSum / totalSents : 0;
+      let burstiness = 0;
+      if (totalSents >= 2 && meanSlen > 0) {
+        burstiness = Math.min(2.0, Math.max(0.0, ((counts.burst_diff_sum || 0) / (totalSents - 1)) / meanSlen));
+      }
+      const buckets = counts.slen_buckets || new Array(STYLE_SLEN_BUCKETS.length).fill(0);
+      const bSum = buckets.reduce((a, b) => a + b, 0);
+      if (bSum > 0) {
+        const bNorm = burstiness / 2.0;
+        for (let i = 0; i < buckets.length; i++) {
+          const pct = buckets[i] / bSum;
+          blocks.slen[`slen:b${i}`] = 0.85 * pct;
+          rawRates[`slen:b${i}`] = roundD(pct * 100.0, 2);
+        }
+        blocks.slen['slen:burstiness'] = 0.15 * bNorm;
+        blocks.slen['slen:stability'] = 0.15 * (1.0 - bNorm);
+      } else {
+        for (let i = 0; i < STYLE_SLEN_BUCKETS.length; i++) rawRates[`slen:b${i}`] = 0.0;
+      }
+      rawRates['slen:burstiness'] = roundD(burstiness, 3);
+
+      const baseWeights = { ...STYLE_BLOCK_WEIGHTS };
+      if (fw2Sum < 10) baseWeights.fw2 = STYLE_BLOCK_WEIGHTS.fw2 * (fw2Sum / 10.0);
+
+      let activeWeight = 0;
+      for (const [b, vec] of Object.entries(blocks)) {
+        if (Object.keys(vec).length && (baseWeights[b] || 0) > 0) activeWeight += baseWeights[b];
+      }
+      const effectiveWeights = { fw2: 0, fw1: 0, punc: 0, slen: 0 };
+      let vector = {};
+      if (activeWeight > 0) {
+        for (const [bname, bvec] of Object.entries(blocks)) {
+          const bw = baseWeights[bname] || 0;
+          if (!Object.keys(bvec).length || bw <= 0) continue;
+          const scale = bw / activeWeight;
+          effectiveWeights[bname] = roundD(scale, 6);
+          for (const [k, val] of Object.entries(bvec)) {
+            if (val > 0) vector[k] = roundD(val * scale, 7);
+          }
+        }
+      }
+      const vsum = Object.values(vector).reduce((a, b) => a + b, 0);
+      if (vsum > 0) {
+        vector = Object.fromEntries(Object.entries(vector).map(([k, v]) => [k, roundD(v / vsum, 7)]));
+      }
+      return { vector, raw_rates_per_1k: rawRates, effective_block_weights: effectiveWeights, fw2_count: Math.trunc(fw2Sum) };
+    }
+
+    function reweightStyleVector(vec, targetWeights) {
+      const grouped = { fw2: {}, fw1: {}, punc: {}, slen: {} };
+      for (const [k, val] of Object.entries(vec || {})) {
+        if (val <= 0) continue;
+        if (k.startsWith('fw2:')) grouped.fw2[k] = val;
+        else if (k.startsWith('fw1:')) grouped.fw1[k] = val;
+        else if (k.startsWith('punc')) grouped.punc[k] = val;
+        else if (k.startsWith('slen:')) grouped.slen[k] = val;
+      }
+      let activeW = 0;
+      for (const [b, g] of Object.entries(grouped)) {
+        if (Object.keys(g).length && (targetWeights[b] || 0) > 0) activeW += targetWeights[b];
+      }
+      if (activeW <= 0) return vec;
+      let out = {};
+      for (const [b, g] of Object.entries(grouped)) {
+        const bw = targetWeights[b] || 0;
+        const gEntries = Object.entries(g);
+        if (!gEntries.length || bw <= 0) continue;
+        const gsum = gEntries.reduce((a, [, v]) => a + v, 0);
+        if (gsum <= 0) continue;
+        const scale = (bw / activeW) / gsum;
+        for (const [k, val] of gEntries) out[k] = roundD(val * scale, 7);
+      }
+      const osum = Object.values(out).reduce((a, b) => a + b, 0);
+      if (osum > 0) out = Object.fromEntries(Object.entries(out).map(([k, v]) => [k, roundD(v / osum, 7)]));
+      return out;
+    }
+
+    function sharedStyleBlockWeights(wa, wb) {
+      return {
+        fw2: Math.min(Number(wa?.fw2 || 0), Number(wb?.fw2 || 0)),
+        fw1: Math.min(Number(wa?.fw1 || 0), Number(wb?.fw1 || 0)),
+        punc: Math.min(Number(wa?.punc || 0), Number(wb?.punc || 0)),
+        slen: Math.min(Number(wa?.slen || 0), Number(wb?.slen || 0))
+      };
+    }
+
+    function inferStyleBlockWeights(vec) {
+      const sums = { fw2: 0, fw1: 0, punc: 0, slen: 0 };
+      for (const [k, rawV] of Object.entries(vec || {})) {
+        const v = Number(rawV || 0);
+        if (v <= 0) continue;
+        if (k.startsWith('fw2:')) sums.fw2 += v;
+        else if (k.startsWith('fw1:')) sums.fw1 += v;
+        else if (k.startsWith('punc')) sums.punc += v;
+        else if (k.startsWith('slen:')) sums.slen += v;
+      }
+      return sums;
+    }
+
+    function hellingerCosineDistance(vecA, vecB) {
+      const keys = new Set([...Object.keys(vecA || {}), ...Object.keys(vecB || {})]);
+      if (!Object.keys(vecA || {}).length || !Object.keys(vecB || {}).length) return 1.0;
+      let dot = 0, normA = 0, normB = 0;
+      for (const k of keys) {
+        const va = Math.sqrt(Math.max(0, Number(vecA[k] || 0)));
+        const vb = Math.sqrt(Math.max(0, Number(vecB[k] || 0)));
+        dot += va * vb; normA += va * va; normB += vb * vb;
+      }
+      const denom = Math.sqrt(normA) * Math.sqrt(normB);
+      if (denom <= 0) return 1.0;
+      return roundD(1.0 - Math.max(0, Math.min(1, dot / denom)), 4);
+    }
+
+    function stylePercentile(sortedVals, p) {
+      if (!sortedVals.length) return 0;
+      if (sortedVals.length === 1) return sortedVals[0];
+      const pos = (sortedVals.length - 1) * p;
+      const lo = Math.floor(pos);
+      const hi = Math.min(lo + 1, sortedVals.length - 1);
+      const frac = pos - lo;
+      return sortedVals[lo] * (1 - frac) + sortedVals[hi] * frac;
+    }
+
+    function safeBandVal(band, key, defVal) {
+      const raw = band ? band[key] : undefined;
+      if (raw === null || raw === undefined) return defVal;
+      const v = Number(raw);
+      return Number.isFinite(v) ? v : defVal;
+    }
+
+    function compareStyleVector(candText, refVec, refRates, band, topK = 4) {
+      const counts = extractStyleCounts(candText);
+      const candInfo = countsToStyleVector(counts);
+      if (counts.total_chars <= 0 || !Object.keys(candInfo.vector).length) {
+        return { distance: null, status: 'unavailable', top_overused: [], top_underused: [] };
+      }
+      const commonW = sharedStyleBlockWeights(inferStyleBlockWeights(refVec), candInfo.effective_block_weights);
+      const effRefVec = reweightStyleVector(refVec, commonW);
+      const candVec = reweightStyleVector(candInfo.vector, commonW);
+      const dist = hellingerCosineDistance(effRefVec, candVec);
+
+      const ideal = safeBandVal(band, 'ideal_ceiling', 0.14);
+      const acceptable = safeBandVal(band, 'acceptable_ceiling', 0.22);
+      const hardFail = safeBandVal(band, 'hard_fail_ceiling', 0.32);
+      const status = dist <= ideal ? 'excellent' : dist <= acceptable ? 'passed' : dist <= hardFail ? 'advisory' : 'failed';
+
+      const overused = [], underused = [];
+      for (const k of new Set([...Object.keys(effRefVec), ...Object.keys(candVec)])) {
+        if (k === 'slen:burstiness' || k === 'slen:stability') continue;
+        const rv = Number(effRefVec[k] || 0);
+        const cv = Number(candVec[k] || 0);
+        const contrib = (Math.sqrt(Math.max(0, cv)) - Math.sqrt(Math.max(0, rv))) ** 2;
+        if (contrib < 1e-4) continue;
+        const refR = Number((refRates || {})[k] || 0);
+        const candR = Number(candInfo.raw_rates_per_1k[k] || 0);
+        const ratio = roundD(cv > rv ? candR / Math.max(refR, 0.05) : (candR + 0.01) / Math.max(refR, 0.05), 2);
+        const entry = { feature: k, label: styleFeatureLabel(k), ref_rate: roundD(refR, 2), cand_rate: roundD(candR, 2), ratio, contribution: roundD(contrib, 5) };
+        (cv > rv ? overused : underused).push(entry);
+      }
+      overused.sort((a, b) => (b.contribution - a.contribution) || (a.feature < b.feature ? -1 : a.feature > b.feature ? 1 : 0));
+      underused.sort((a, b) => (b.contribution - a.contribution) || (a.feature < b.feature ? -1 : a.feature > b.feature ? 1 : 0));
+      return { distance: dist, status, top_overused: overused.slice(0, topK), top_underused: underused.slice(0, topK) };
+    }
+
+    function analyzeStyleDrift(chapters, gateObj = null, gateName = 'style_gate.json') {
+      const orderedChs = [...(chapters || [])].filter(c => typeof c.text === 'string').sort((a, b) => a.chapter - b.chapter);
+      if (gateObj && typeof gateObj === 'object' && gateObj.stylometry?.vector && Object.keys(gateObj.stylometry.vector).length) {
+        const refVec = gateObj.stylometry.vector;
+        const refRates = gateObj.stylometry.raw_rates_per_1k || {};
+        const rawBand = gateObj.stylometry.self_distance_band || {};
+        const band = {
+          ideal_ceiling: safeBandVal(rawBand, 'ideal_ceiling', 0.14),
+          acceptable_ceiling: safeBandVal(rawBand, 'acceptable_ceiling', 0.22),
+          hard_fail_ceiling: safeBandVal(rawBand, 'hard_fail_ceiling', 0.32)
+        };
+        const rows = orderedChs.map(ch => ({
+          chapter: ch.chapter, cid: ch.cid, file: ch.file, role: 'gate_eval',
+          ...compareStyleVector(ch.text, refVec, refRates, band)
+        }));
+        const dists = rows.map(r => r.distance).filter(d => typeof d === 'number');
+        return {
+          available: true,
+          mode: 'gate',
+          source: `${gateObj.display_title || gateObj.work_id || gateName} (${gateName})`,
+          self_distance_band: band,
+          mean_distance: dists.length ? roundD(dists.reduce((a, b) => a + b, 0) / dists.length, 4) : 0.0,
+          max_distance: dists.length ? roundD(Math.max(...dists), 4) : 0.0,
+          drift_chapters: rows.filter(r => r.status === 'failed').map(r => r.cid),
+          advisory_chapters: rows.filter(r => r.status === 'advisory').map(r => r.cid),
+          chapters: rows
+        };
+      }
+
+      const baseN = orderedChs.length >= 3 ? Math.min(10, Math.max(3, Math.floor(orderedChs.length / 2))) : orderedChs.length;
+      const baseCands = orderedChs.slice(0, baseN);
+      const countMap = new Map(baseCands.map(c => [c.chapter, extractStyleCounts(c.text)]));
+      const validBase = baseCands.filter(c => countMap.get(c.chapter).total_chars >= 200);
+      if (orderedChs.length < 3 || validBase.length < 3) {
+        return { available: false, mode: 'self_baseline', reason: '至少需要 3 章非空正文（每章≥200字）或提供 设定/style_gate.json 才能运行文风漂移检测', chapters: [] };
+      }
+      const validNums = validBase.map(c => c.chapter);
+      const validSet = new Set(validNums);
+      const looDists = [];
+      for (const ch of validBase) {
+        const curInfo = countsToStyleVector(countMap.get(ch.chapter));
+        const restInfo = countsToStyleVector(mergeStyleCounts(validBase.filter(x => x.chapter !== ch.chapter).map(x => countMap.get(x.chapter))));
+        const cw = sharedStyleBlockWeights(curInfo.effective_block_weights, restInfo.effective_block_weights);
+        looDists.push(hellingerCosineDistance(reweightStyleVector(curInfo.vector, cw), reweightStyleVector(restInfo.vector, cw)));
+      }
+      looDists.sort((a, b) => a - b);
+      const p75 = roundD(stylePercentile(looDists, 0.75), 4);
+      const p90 = roundD(stylePercentile(looDists, 0.90), 4);
+      const band = {
+        slice_count: looDists.length,
+        p75, p90,
+        ideal_ceiling: roundD(Math.max(0.14, p75 * 1.25), 4),
+        acceptable_ceiling: roundD(Math.max(0.22, p90 * 1.35), 4),
+        hard_fail_ceiling: roundD(Math.max(0.32, p90 * 1.80), 4)
+      };
+      const fullBase = countsToStyleVector(mergeStyleCounts(validBase.map(c => countMap.get(c.chapter))));
+      const rows = orderedChs.map(ch => {
+        if (validSet.has(ch.chapter)) {
+          const restInfo = countsToStyleVector(mergeStyleCounts(validBase.filter(x => x.chapter !== ch.chapter).map(x => countMap.get(x.chapter))));
+          return { chapter: ch.chapter, cid: ch.cid, file: ch.file, role: 'baseline_loo', ...compareStyleVector(ch.text, restInfo.vector, restInfo.raw_rates_per_1k, band) };
+        }
+        return { chapter: ch.chapter, cid: ch.cid, file: ch.file, role: 'eval', ...compareStyleVector(ch.text, fullBase.vector, fullBase.raw_rates_per_1k, band) };
+      });
+      const dists = rows.map(r => r.distance).filter(d => typeof d === 'number');
+      return {
+        available: true,
+        mode: 'self_baseline',
+        source: `开篇自建基线 (${shortRanges(validNums)}, 共 ${validNums.length} 章)`,
+        self_distance_band: band,
+        mean_distance: dists.length ? roundD(dists.reduce((a, b) => a + b, 0) / dists.length, 4) : 0.0,
+        max_distance: dists.length ? roundD(Math.max(...dists), 4) : 0.0,
+        drift_chapters: rows.filter(r => r.status === 'failed').map(r => r.cid),
+        advisory_chapters: rows.filter(r => r.status === 'advisory').map(r => r.cid),
+        chapters: rows
+      };
     }
 
     function parseMdTable(text) {
@@ -1020,16 +1601,78 @@
         const key = line.slice(0, idx).trim();
         let val = line.slice(idx + 1).trim();
         if (!key) continue;
-        if ((val.startsWith('"') && val.includes('"', 1)) || (val.startsWith("'") && val.includes("'", 1))) {
-          val = val.slice(1, val.indexOf(val[0], 1));
+        if (val.length >= 2 && (val[0] === '"' || val[0] === "'")) {
+          if (val[0] === '"') {
+            let out = '', escFlag = false;
+            for (let q = 1; q < val.length; q++) {
+              const ch = val[q];
+              if (escFlag) { out += ch; escFlag = false; }
+              else if (ch === '\\') escFlag = true;
+              else if (ch === '"') break;
+              else out += ch;
+            }
+            val = out;
+          } else {
+            const end = val.indexOf("'", 1);
+            val = end !== -1 ? val.slice(1, end) : val.slice(1);
+          }
         } else {
           const hi = val.indexOf(' #');
           if (hi !== -1) val = val.slice(0, hi).trim();
           else if (val.startsWith('#')) val = '';
         }
-        cfg[key] = /^\d+$/.test(val) ? parseInt(val, 10) : val;
+        if (key === 'published_chapter' && /^C?\d{1,5}$/i.test(val)) {
+          cfg[key] = parseInt(val.replace(/^C/i, ''), 10);
+        } else {
+          cfg[key] = /^\d+$/.test(val) ? parseInt(val, 10) : val;
+        }
       }
       return cfg;
+    }
+
+    function extractVolumeNum(text) {
+      const m = String(text || '').match(new RegExp(`第\\s*(\\d+|[${CN_NUM_CHARS}]+)\\s*卷`));
+      if (m) return parseCnInt(m[1]);
+      const m2 = String(text || '').match(/^(?:vol(?:ume)?|v)?[-_\s]*(\d+)/i);
+      return m2 ? parseInt(m2[1], 10) : null;
+    }
+
+    function parseChapterSpanList(spanText, existingSet = null) {
+      const s = String(spanText || '').replace(/\s+/g, '');
+      const result = new Set();
+      const rangeRe = new RegExp(`C?(\\d{1,5})\\s*[–—\\-~至到]\\s*C?(\\d{1,5})`, 'gi');
+      let rm;
+      while ((rm = rangeRe.exec(s)) !== null) {
+        const lo = parseInt(rm[1], 10), hi = parseInt(rm[2], 10);
+        const start = Math.min(lo, hi), end = Math.min(Math.max(lo, hi), Math.min(lo, hi) + 60);
+        for (let k = start; k <= end; k++) if (!existingSet || existingSet.has(k)) result.add(k);
+      }
+      if (!result.size) {
+        CHAPTER_REF_RE.lastIndex = 0;
+        let cm;
+        while ((cm = CHAPTER_REF_RE.exec(String(spanText || ''))) !== null) {
+          const n = parseCnInt(cm[1] || cm[2]);
+          if (n && (!existingSet || existingSet.has(n))) result.add(n);
+        }
+      }
+      return [...result].sort((a, b) => a - b);
+    }
+
+    function computePromiseState(actual, expected, maxCh) {
+      const act = String(actual || '').trim();
+      if (act && !act.includes('未回收') && !act.includes('待回收') && !act.includes('未兑现') && act !== '-' && act !== '—' && act !== '暂无') {
+        return 'closed';
+      }
+      const expNums = [];
+      CHAPTER_REF_RE.lastIndex = 0;
+      let m;
+      while ((m = CHAPTER_REF_RE.exec(String(expected || ''))) !== null) {
+        const n = parseCnInt(m[1] || m[2]);
+        if (n !== null) expNums.push(n);
+      }
+      const deadline = expNums.length ? Math.max(...expNums) : null;
+      if (deadline !== null && maxCh > deadline) return 'overdue';
+      return 'open';
     }
 
     function scanOverflowRefsInDocs(docFiles, maxChapter) {
@@ -1063,27 +1706,27 @@
     const DIAGNOSTIC_COMPARISON = [
       {
         area: '三端规则同源',
-        before: 'editing.md / narrative.md / characters.md 定义的高密叹号、文字墙、二阶AI腔、接缝微倒带与自称串词无法批量筛查',
-        after: 'novel.py v2.0 与 HTML 工作台共享 100% 同源规则：双口径字数、12 项机械线索、seam-check 微倒带与 check-voice 声线扫描',
-        verify: 'tests/test_novel.py 9 项回归测试全通'
+        before: 'editing.md / narrative.md / characters.md 定义的高密叹号、文字墙、二阶AI腔、句长均质、文风偏移与自称串词无法批量筛查',
+        after: 'novel.py v2.1 与 HTML 工作台及 author-persona-skill 共享同源规则：双口径字数、13 项机械线索（含句长均质）、134 维 style-drift、seam-check 与 check-voice',
+        verify: 'test_novel.py + test_docs.py + 三端均方差 < 0.0005 回归全通'
       },
       {
         area: '2026 平台提审门禁',
-        before: '2026 年番茄分级签约（新人完本签）与取消推荐保底（完本仅 1 次评估）使带硬伤裸奔提审代价极高',
-        after: '建立 qa → seam-check → check-voice → audit-refs → verify-pack 只读零硬伤门禁链并同步 platform.md 2026 基线',
-        verify: 'verify-pack 自动化一致性校验'
+        before: '2026 年番茄分级签约（新人完本签）与取消推荐保底（完本仅 1 次评估）使带硬伤或中后期文风漂移裸奔提审代价极高',
+        after: '建立 qa → seam-check → check-voice → style-drift → audit-refs → verify-pack 只读零硬伤门禁链并支持 APS style_gate.json 跨库联动',
+        verify: 'verify-pack --check-style 自动化一致性校验'
       },
       {
         area: 'Skill 与文档架构',
         before: '缺少人类入口 README 与系统架构图，模板缺少 book.yaml 与六维评分卡，文档链接缺少自动化守卫',
-        after: '遵循 Agent Skills 三层渐进式披露，精简 SKILL.md v2.0，新增 README / ARCHITECTURE 与 tests/test_docs.py 零死链守卫',
-        verify: 'tests/test_docs.py 4 项架构与死链测试全通'
+        after: '遵循 Agent Skills 三层渐进式披露，保持 SKILL.md v2.1.0 精简路由（≤60 行），配置 README / ARCHITECTURE 与 tests/test_docs.py 零死链及版本一致守卫',
+        verify: 'tests/test_docs.py 全量架构、死链与 JS 引擎 parity 测试全通'
       },
       {
         area: '全周期可视化编辑台',
-        before: '大纲、热账、伏笔、技法范例与盲评评分分散在不同文本中，难以一屏协同复核',
-        after: '零依赖单文件 HTML 覆盖 5 大视图：全景路线图 / 质检与接缝声线 / 三级大纲记忆 / 症状技法检索 / 盲评与六维评分卡',
-        verify: '离线双击即开 + 浏览器端到端实测'
+        before: '大纲、热账、伏笔、文风漂移曲线、技法范例与盲评评分分散在不同文本中，难以一屏协同复核',
+        after: '零依赖单文件 HTML 覆盖 5 大视图：全景路线图 / 质检与 134 维文风漂移及接缝声线 / 三级大纲记忆 / 症状技法检索 / 盲评与六维评分卡',
+        verify: '离线双击即开 + Node / 浏览器双端实测'
       }
     ];
 
@@ -1092,7 +1735,7 @@
         kicker: 'Skill 入口与文档 · 6 份',
         title: '三层渐进式披露体系',
         items: [
-          'SKILL.md v2.0（<45 行按问题精准路由）',
+          'SKILL.md v2.1.0（<60 行按问题精准路由）',
           'agents/openai.yaml 跨平台外观配置',
           'README.md + ARCHITECTURE.md 人机分层文档',
           'OPTIMIZATION_PLAN.md 全量演进台账'
@@ -1114,16 +1757,16 @@
         items: [
           '热账三向沉降 + 四层知情边界伏笔',
           '2026 分级签约、取消保底与 AI 合规基线',
-          '补齐 book.yaml 配置与六维盲评评分卡',
-          '人物档案支持专属自称机器核查语法'
+          '补齐 book.yaml（含 style_gate）与六维盲评评分卡',
+          '人物档案支持说话人归属锁定与自称机器核查语法'
         ]
       },
       {
         kicker: '工程工具与测试 · 4 份',
-        title: '10 命令 CLI + 5 视图工作台',
+        title: '11 命令 CLI + 5 视图工作台',
         items: [
-          'novel.py 10 大只读优先命令（零第三方依赖）',
-          'seam-check 接缝微倒带 + check-voice 声线核查',
+          'novel.py 11 大只读优先命令（零第三方依赖）',
+          'seam-check + check-voice + 134 维 style-drift 文风守护',
           'tests/test_novel.py + test_docs.py 双重护栏',
           'index.html 零依赖单文件离线可视化工作台'
         ]
@@ -1131,18 +1774,20 @@
     ];
 
     const DEFAULT_ROADMAP = [
-      { id: 'OPT-01', priority: 'P0', domain: 'CLI 工具', title: '扩展 qa 机械质检规则（叹号高密 / 文字墙 / 二阶AI腔 / 伪钩子）', criteria: '与 editing.md 及 narrative.md 规则完全一致，精准输出行号', status: 'done' },
-      { id: 'OPT-02', priority: 'P0', domain: 'CLI 工具', title: '双口径字数统计（纯汉字 + 番茄口径估算）与节奏档位对话阈值', criteria: 'stats/qa 同屏展示双口径；slow/steady 不误杀低对话章', status: 'done' },
-      { id: 'OPT-03', priority: 'P0', domain: 'CLI 工具', title: '新增 audit-refs 溢出旧章号清零扫描', criteria: '精准检出设定/大纲/记忆中大于当前最大章号的 Cxxx 与中文第X章', status: 'done' },
-      { id: 'OPT-04', priority: 'P0', domain: 'CLI 工具', title: '新增 verify-pack 发布包一致性门禁', criteria: '校验缺章、施工残留、book.yaml 边界、导出 TXT 章数与旧章号清零', status: 'done' },
+      { id: 'OPT-01', priority: 'P0', domain: 'CLI 工具', title: '扩展 qa 机械质检规则（叹号高密 / 文字墙 / 二阶AI腔 / 句长均质 / 伪钩子）', criteria: '与 editing.md 及 narrative.md 规则完全一致，精准输出行号', status: 'done' },
+      { id: 'OPT-02', priority: 'P0', domain: 'CLI 工具', title: '双口径字数统计（纯汉字 + 番茄口径估算）与节奏档位对话阈值（18%–50%）', criteria: 'stats/qa 同屏展示双口径；slow/steady 不误杀低对话章', status: 'done' },
+      { id: 'OPT-03', priority: 'P0', domain: 'CLI 工具', title: '新增 audit-refs 连载/完本双模式溢出旧章号清零扫描', criteria: '连载期跳过大纲未来规划，完本全库检出大于最大章号的 Cxxx 与第X章', status: 'done' },
+      { id: 'OPT-04', priority: 'P0', domain: 'CLI 工具', title: '新增 verify-pack 发布包一致性门禁（含导出序校验与 --check-style）', criteria: '校验缺章、施工残留、book.yaml 边界、严格按序导出 TXT 与溢出清零', status: 'done' },
       { id: 'OPT-05', priority: 'P0', domain: '可视化工作台', title: '交付零依赖单文件 HTML 编辑台（现代轻量编辑部 + 本地目录导入）', criteria: '离线双击即开，UTF-8/GB18030 解析无报错，与 CLI 规则同源', status: 'done' },
-      { id: 'OPT-06', priority: 'P1', domain: '知识库与模板', title: '补齐 book.yaml 与审稿评分卡并重构整套文档体系（含 2026 平台基线）', criteria: '新建 README / ARCHITECTURE，SKILL.md 升级 v2.0，全库零死链', status: 'done' },
-      { id: 'OPT-07', priority: 'P1', domain: 'CLI 工具', title: '新增 init 按需建书脚手架与 report v2 JSON 快照', criteria: 'init 绝不覆盖已有文件；report 含接缝与声线数据供工作台直读', status: 'done' },
-      { id: 'OPT-08', priority: 'P1', domain: '测试与质量', title: '建立 tests/test_novel.py 与 tests/test_docs.py 双重回归测试套件', criteria: '覆盖 CLI、零死链、Skill Schema 与 HTML 语法校验 100% 通过', status: 'done' },
+      { id: 'OPT-06', priority: 'P1', domain: '知识库与模板', title: '补齐 book.yaml 与审稿评分卡并重构整套文档体系（含 2026 平台基线）', criteria: '新建 README / ARCHITECTURE，SKILL.md 升级 v2.1.0，全库零死链', status: 'done' },
+      { id: 'OPT-07', priority: 'P1', domain: 'CLI 工具', title: '新增 init 按需建书脚手架与 report v2 JSON 快照', criteria: 'init 绝不覆盖已有文件；report 含接缝、声线与文风偏移供工作台直读', status: 'done' },
+      { id: 'OPT-08', priority: 'P1', domain: '测试与质量', title: '建立 tests/test_novel.py 与 tests/test_docs.py 双重回归测试套件', criteria: '覆盖 CLI、零死链、Skill Schema、版本一致、HTML 语法与 JS/Python parity 全通过', status: 'done' },
       { id: 'OPT-09', priority: 'P2', domain: 'CLI 工具', title: '新增 seam-check 跨章接缝微倒带启发式扫描', criteria: '比对上章尾 3 句与次章首 3 句实词 bigram 重合度，精准定位接缝', status: 'done' },
-      { id: 'OPT-10', priority: 'P2', domain: 'CLI 工具', title: '新增 check-voice 人物专属自称与称谓漂移核查', criteria: '读取 设定/人物.md 锁定自称与经典混用对，只读定位严禁盲替', status: 'done' },
-      { id: 'OPT-11', priority: 'P2', domain: '可视化工作台', title: '新增双稿 A/B 盲评对比器与六维 10 分制评分卡视图', criteria: '支持来源洗牌遮蔽、同屏指标对照、连续性一票否决与 Markdown 导出', status: 'done' },
-      { id: 'OPT-12', priority: 'P2', domain: '可视化工作台', title: '新增创作技法与 6 篇示范样稿按症状交互检索视图', criteria: '按卡点症状直达生效机制、失效边界与 6 篇样稿防污染对照', status: 'done' }
+      { id: 'OPT-10', priority: 'P2', domain: 'CLI 工具', title: '新增 check-voice 说话人归属感知与专属自称漂移核查', criteria: '解析 设定/人物.md 锁定自称与经典混用对，识别逗号动作句并严禁盲替', status: 'done' },
+      { id: 'OPT-11', priority: 'P2', domain: '可视化工作台', title: '新增双稿 A/B 盲评对比器与六维 10 分制评分卡视图', criteria: '支持来源洗牌遮蔽、真实稿件判胜映射、同屏指标对照与 Markdown 导出', status: 'done' },
+      { id: 'OPT-12', priority: 'P2', domain: '可视化工作台', title: '新增创作技法与 6 篇示范样稿按症状交互检索视图', criteria: '按卡点症状直达生效机制、失效边界与 6 篇样稿防污染对照', status: 'done' },
+      { id: 'OPT-13', priority: 'P1', domain: 'CLI 工具', title: '集成 134 维 style-drift 文风漂移监测并与 author-persona-skill style_gate.json 联动', criteria: 'APS / novel.py / HTML 三端 Hellinger-Cosine 距离误差 < 0.0005', status: 'done' },
+      { id: 'OPT-14', priority: 'P1', domain: '可视化工作台', title: '统一 HTML 工作台文风趋势图、声线行号跳转与双模式溢出/盲评体验修复', criteria: '自动识别 设定/style_gate.json，修复盲评揭晓翻转与 C008 逗号动作句漏报', status: 'done' }
     ];
 
     const CRAFT_TECHNIQUES = [
@@ -1268,6 +1913,7 @@
         lockedVoiceRules,
         seam_issues: analyzeSeams(chapters),
         voice_issues: analyzeVoiceDrift(chapters, lockedVoiceRules),
+        style_drift: analyzeStyleDrift(chapters, null),
         volumes: [
           {
             id: 'V1', name: '第一卷：死炉听火', span: 'C001–C036（当前已写 12 章）', status: '连载推进中',
@@ -1331,8 +1977,8 @@
     // 4. State & Persistence
     // =========================================================================
     const STORAGE_KEYS = {
-      roadmap: 'fanqie_studio_roadmap_v20',
-      settlement: 'fanqie_studio_settlement_v20'
+      roadmap: 'fanqie_studio_roadmap_v21',
+      settlement: 'fanqie_studio_settlement_v21'
     };
 
     function loadRoadmapState() {
@@ -1365,7 +2011,7 @@
     const DEFAULT_DRAFT_B = `大堂经理先把拆解单翻到背面看了一眼签字日期，脸色一白，下意识掏出手机算本月绩效。\n\n账房先生盯着报价单最下面那个零，半天没落笔，最后直接合上笔帽推回何建国手边：“这单按预制菜走账，我签不了字。”\n\n何建国嘴唇动了动，还想把责任往采购头上推，砧板师傅却已经默默点开了群里昨晚的语音原声。\n\n梁老放下筷子，只说了一句：“按刚签的免责单办，十一万四今天结清。”`;
 
     const state = {
-      view: 'overview',
+      view: 'qa',
       workspace: createDemoWorkspace(),
       roadmap: loadRoadmapState(),
       settlement: loadSettlementState(),
@@ -1394,7 +2040,8 @@
       reviewDraftB: DEFAULT_DRAFT_B,
       blindMasked: false,
       blindSwapped: false,
-      vetoGates: { seam: true, reset: true, pov: true, voice: true },
+      blindWinner: '',
+      vetoGates: { seam: true, reset: true, pov: true, voice: true, published: true },
       scores: { emotion: 8.8, hook: 9.0, pov: 8.9, voice: 8.6, rhythm: 8.8, style: 9.1 },
       reviewScope: '第一卷第 1 幕（C001–C004）',
       reviewNotes: '优先保住 C003 毒核压火眼对峙高光；修复 C005→C006 接缝微倒带与 C008 贺宗衡自称串词。',
@@ -1437,7 +2084,14 @@
       state.workspace.book.rhythm = rhythm;
       state.workspace.chapters = state.workspace.chapters.map(ch => {
         if (typeof ch.text === 'string' && ch.text.length > 0) return { ...ch, ...inspectChapter(ch.text, rhythm) };
-        return ch;
+        const han = Number(ch.han || 0);
+        const qPct = Number(ch.quoted_pct || 0);
+        const keptHints = (ch.hints || []).filter(h => h.type !== 'low_dialogue' && h.type !== 'high_dialogue');
+        if (rhythm === 'fast' && han >= 1000) {
+          if (qPct < 18.0) keptHints.push({ line: null, type: 'low_dialogue', message: `快爽档纯对话占比偏低（${qPct.toFixed(1)}%，核对是否滑向纯旁白战报）` });
+          else if (qPct > FAST_DIALOGUE_MAX_PCT) keptHints.push({ line: null, type: 'high_dialogue', message: `快爽档对话占比偏高（${qPct.toFixed(1)}%，超过 ${FAST_DIALOGUE_MAX_PCT}% 复核线，核对是否缺少现场动作支撑）` });
+        }
+        return { ...ch, hints: keptHints };
       });
     }
 
@@ -1475,21 +2129,26 @@
       if (!files.length) return;
       const rootName = (files[0].webkitRelativePath || '').split('/')[0] || '本地作品';
       const decoded = [];
+      const jsonFiles = [];
 
       for (const f of files) {
         const relFull = f.webkitRelativePath || f.name;
         const parts = relFull.split('/');
         const rel = parts.length > 1 ? parts.slice(1).join('/') : relFull;
         const lower = rel.toLowerCase();
-        if (!(lower.endsWith('.md') || lower.endsWith('.txt') || lower.endsWith('.yaml') || lower.endsWith('.yml'))) continue;
         if (rel.split('/').includes('旧版') || rel.startsWith('导出/')) continue;
+        if (lower.endsWith('.json')) {
+          jsonFiles.push({ path: rel, name: f.name, file: f });
+          continue;
+        }
+        if (!(lower.endsWith('.md') || lower.endsWith('.txt') || lower.endsWith('.yaml') || lower.endsWith('.yml'))) continue;
         decoded.push({ path: rel, name: f.name, text: await decodeFile(f) });
       }
       if (!decoded.length) { showToast('未在所选目录发现可识别的 Markdown / TXT / YAML 文件'); return; }
 
       const cfgFile = decoded.find(d => d.path === 'book.yaml');
       const cfg = cfgFile ? parseBookYaml(cfgFile.text) : {};
-      const chaptersDir = cfg.chapters_dir || '正文';
+      const chaptersDir = String(cfg.chapters_dir || '正文').trim().replace(/^\.\/|\/+$/g, '') || '正文';
       const rhythm = ['fast', 'steady', 'slow', 'layered'].includes(String(cfg.rhythm || '').toLowerCase())
         ? String(cfg.rhythm).toLowerCase() : state.qaRhythm;
 
@@ -1512,24 +2171,45 @@
       const missing = [];
       for (let i = 1; i <= maxCh; i++) if (!chapterMap.has(i)) missing.push(i);
       const chapterList = sortedNums.map(n => chapterMap.get(n));
+      const loadedChapterPaths = new Set(chapterList.map(c => c.file));
 
+      const gateRel = String(cfg.style_gate || '设定/style_gate.json').trim().replace(/^\.\/|\/+$/g, '');
+      const gateFile = jsonFiles.find(j => j.path === gateRel) || jsonFiles.find(j => j.path === '设定/style_gate.json');
+      let gateObj = null;
+      let gateName = gateFile ? gateFile.name : 'style_gate.json';
+      if (gateFile) {
+        try {
+          const parsedGate = JSON.parse(await decodeFile(gateFile.file));
+          if (parsedGate && typeof parsedGate === 'object' && !Array.isArray(parsedGate) && parsedGate.stylometry?.vector && Object.keys(parsedGate.stylometry.vector).length) {
+            gateObj = parsedGate;
+          }
+        } catch {
+          showToast(`提示：${gateFile.path} JSON 解析失败，已回退自建基线`);
+        }
+      }
+
+      const existingSet = new Set(sortedNums);
       const outlineDoc = decoded.find(d => ['大纲/全书规划.md', '大纲/全书纲.md', '大纲.md'].includes(d.path));
-      const volDocs = decoded.filter(d => d.path.startsWith('大纲/') && d.path.includes('卷') && d.path.endsWith('.md'));
+      const volDocs = decoded.filter(d => d.path.startsWith('大纲/') && d.path.includes('卷') && d.path.endsWith('.md'))
+        .sort((a, b) => (extractVolumeNum(a.path) || 999999) - (extractVolumeNum(b.path) || 999999));
       const volumes = (outlineDoc ? parseMdTable(outlineDoc.text) : []).map((row, idx) => {
         const vals = Object.values(row);
         const vName = vals[0] || `第${idx + 1}卷`;
-        const matchingVolDoc = volDocs.find(vd => vd.path.includes(vName) || vd.path.includes(`第${idx + 1}卷`));
+        const rowNum = extractVolumeNum(vName) || (idx + 1);
+        const idxCandidate = volDocs[idx] && extractVolumeNum(volDocs[idx].path) === null ? volDocs[idx] : null;
+        const matchingVolDoc = volDocs.find(vd => extractVolumeNum(vd.path) === rowNum) || volDocs.find(vd => vd.path.includes(vName)) || idxCandidate;
         const acts = matchingVolDoc ? parseMdTable(matchingVolDoc.text).map((ar, ai) => {
           const av = Object.values(ar);
-          return { name: `${av[0] || `第${ai + 1}幕`}：${av[1] || ''}`, range: av[1] || '', setup: av[2] || '未填写', turn: av[3] || '未填写', payoff: av[4] || '未填写', chapters: [] };
+          const spanStr = av[1] || '';
+          return { name: `${av[0] || `第${ai + 1}幕`}：${spanStr}`, range: spanStr, setup: av[2] || '未填写', turn: av[3] || '未填写', payoff: av[4] || '未填写', chapters: parseChapterSpanList(spanStr, existingSet) };
         }) : [];
-        return { id: `V${idx + 1}`, name: vals[1] ? `${vName} · ${vals[1]}` : vName, span: vals[1] || '弹性篇幅', status: idx === 0 ? '当前阶段' : '规划骨架', startConflict: vals[2] || '见全书规划', climaxOutcome: vals[3] || '待细化', nextHook: vals[4] || '待细化', acts };
+        return { id: `V${rowNum}`, name: vals[1] ? `${vName} · ${vals[1]}` : vName, span: vals[1] || '弹性篇幅', status: idx === 0 ? '当前阶段' : '规划骨架', startConflict: vals[2] || '见全书规划', climaxOutcome: vals[3] || '待细化', nextHook: vals[4] || '待细化', acts };
       });
 
       const hotDoc = decoded.find(d => ['记忆/热账.md', '热账.md'].includes(d.path));
       const longDoc = decoded.find(d => ['记忆/长线.md', '长线.md'].includes(d.path));
       const promDoc = decoded.find(d => ['记忆/伏笔与承诺.md', '记忆/伏笔.md', '伏笔与承诺.md'].includes(d.path));
-      const charDoc = decoded.find(d => ['设定/人物.md', '人物.md'].includes(d.path));
+      const charDocs = decoded.filter(d => ['设定/人物.md', '人物.md'].includes(d.path) || (d.path.startsWith('设定/人物/') && d.path.endsWith('.md')));
 
       const hotItems = [];
       let hotAnchor = '未发现热账文件';
@@ -1550,14 +2230,26 @@
 
       const promises = promDoc ? parseMdTable(promDoc.text).map((r, idx) => {
         const v = Object.values(r);
+        const expected = v[4] || '-';
         const actual = v[5] || '未回收';
-        const isClosed = actual && !actual.includes('未回收') && actual !== '-';
-        return { id: v[0] || `P${String(idx + 1).padStart(3, '0')}`, desc: v[1] || '-', appear: v[2] || '-', epistemic: v[3] || '-', expected: v[4] || '-', actual, state: isClosed ? 'closed' : 'open' };
+        return { id: v[0] || `P${String(idx + 1).padStart(3, '0')}`, desc: v[1] || '-', appear: v[2] || '-', epistemic: v[3] || '-', expected, actual, state: computePromiseState(actual, expected, maxCh) };
       }) : [];
 
-      const nonManuscriptDocs = decoded.filter(d => !d.path.startsWith(chaptersDir + '/') && !d.path.startsWith('草稿/'));
+      const isCompleteMode = String(cfg.status || '').trim() === '已完本';
+      const nonManuscriptDocs = decoded.filter(d => {
+        if (loadedChapterPaths.has(d.path) || d.path.startsWith(chaptersDir + '/') || d.path.startsWith('草稿/')) return false;
+        const p = d.path;
+        if (isCompleteMode) {
+          return p.startsWith('设定/') || p.startsWith('大纲/') || p.startsWith('记忆/') || p.startsWith('参考/') || !p.includes('/');
+        }
+        if (p.startsWith('设定/') || p.startsWith('记忆/')) return !p.split('/').pop().includes('伏笔');
+        if (p === '参考/审稿评分卡.md') return true;
+        if (!p.includes('/')) return !p.includes('伏笔');
+        return false;
+      });
       const overflowRefs = maxCh > 0 ? scanOverflowRefsInDocs(nonManuscriptDocs, maxCh) : [];
-      const lockedRules = parseLockedVoiceRules(charDoc ? charDoc.text : '');
+      const lockedRules = parseLockedVoiceRules(charDocs);
+      const styleDrift = analyzeStyleDrift(chapterList, gateObj, gateName);
 
       state.workspace = {
         sourceType: 'folder',
@@ -1576,10 +2268,12 @@
         lockedVoiceRules: lockedRules,
         seam_issues: analyzeSeams(chapterList),
         voice_issues: analyzeVoiceDrift(chapterList, lockedRules),
+        style_drift: styleDrift,
         volumes,
         memory: { hotAnchor, hotItems, hotRaw: hotDoc ? hotDoc.text : '', longTerm, promises },
         overflow_refs: overflowRefs
       };
+      if (state.chartMetric === 'style' && !styleDrift?.available) state.chartMetric = 'words';
       state.qaRhythm = rhythm;
       state.selectedVolIdx = 0;
       state.view = 'qa';
@@ -1594,14 +2288,22 @@
         const data = JSON.parse(await decodeFile(file));
         if (!Array.isArray(data.chapters)) throw new Error('缺少 chapters 数组，请使用 novel.py report 导出的 JSON');
         const rhythm = data.book?.rhythm || 'fast';
+        const existingSet = new Set(data.chapters.map(c => c.chapter));
+        const maxCh = existingSet.size ? Math.max(...existingSet) : 0;
         const volumes = (data.outline_table || []).map((row, idx) => {
           const v = Object.values(row);
-          const vData = (data.volumes || [])[idx];
+          const vName = v[0] || `第${idx + 1}卷`;
+          const rowNum = extractVolumeNum(vName) || (idx + 1);
+          const rawVol = (data.volumes || [])[idx];
+          const idxCandidate = rawVol && (rawVol.volume_num == null && extractVolumeNum(rawVol.file) === null) ? rawVol : null;
+          const vData = (data.volumes || []).find(vd => (vd.volume_num != null ? vd.volume_num === rowNum : extractVolumeNum(vd.file) === rowNum))
+            || idxCandidate;
           const acts = vData && Array.isArray(vData.acts) ? vData.acts.map((ar, ai) => {
             const av = Object.values(ar);
-            return { name: `${av[0] || `第${ai + 1}幕`}：${av[1] || ''}`, range: av[1] || '', setup: av[2] || '-', turn: av[3] || '-', payoff: av[4] || '-', chapters: [] };
+            const spanStr = av[1] || '';
+            return { name: `${av[0] || `第${ai + 1}幕`}：${spanStr}`, range: spanStr, setup: av[2] || '-', turn: av[3] || '-', payoff: av[4] || '-', chapters: parseChapterSpanList(spanStr, existingSet) };
           }) : [];
-          return { id: `V${idx + 1}`, name: v[1] ? `${v[0]} · ${v[1]}` : (v[0] || `第${idx + 1}卷`), span: v[1] || '-', status: idx === 0 ? '当前卷' : '规划卷', startConflict: v[2] || '-', climaxOutcome: v[3] || '-', nextHook: v[4] || '-', acts };
+          return { id: `V${rowNum}`, name: v[1] ? `${vName} · ${v[1]}` : vName, span: v[1] || '-', status: idx === 0 ? '当前卷' : '规划卷', startConflict: v[2] || '-', climaxOutcome: v[3] || '-', nextHook: v[4] || '-', acts };
         });
 
         const hotRaw = data.memory?.hot_raw || '';
@@ -1612,6 +2314,11 @@
           const m = l.match(/^\s*-\s*([^：:]+)[：:]\s*(.+)$/);
           if (m) hotItems.push({ label: m[1].trim(), value: m[2].trim() });
         });
+
+        let styleDrift = (data.style_drift && typeof data.style_drift === 'object') ? data.style_drift : null;
+        if ((!styleDrift || !styleDrift.available) && data.chapters.some(c => typeof c.text === 'string' && c.text)) {
+          styleDrift = analyzeStyleDrift(data.chapters, null);
+        }
 
         state.workspace = {
           sourceType: 'json',
@@ -1630,6 +2337,7 @@
           lockedVoiceRules: [],
           seam_issues: Array.isArray(data.seam_issues) ? data.seam_issues : analyzeSeams(data.chapters),
           voice_issues: Array.isArray(data.voice_issues) ? data.voice_issues : analyzeVoiceDrift(data.chapters, []),
+          style_drift: styleDrift,
           volumes,
           memory: {
             hotAnchor,
@@ -1637,13 +2345,15 @@
             hotRaw,
             longTerm: (data.memory?.long_term || []).map(r => { const v = Object.values(r); return { source: v[0] || '-', fact: v[1] || '-', target: v[2] || '-', change: v[3] || '-' }; }),
             promises: (data.memory?.promises || []).map((r, idx) => {
-              const v = Object.values(r); const actual = v[5] || '未回收';
-              const isClosed = actual && !actual.includes('未回收') && actual !== '-';
-              return { id: v[0] || `P${String(idx + 1).padStart(3, '0')}`, desc: v[1] || '-', appear: v[2] || '-', epistemic: v[3] || '-', expected: v[4] || '-', actual, state: isClosed ? 'closed' : 'open' };
+              const v = Object.values(r);
+              const expected = v[4] || '-';
+              const actual = v[5] || '未回收';
+              return { id: v[0] || `P${String(idx + 1).padStart(3, '0')}`, desc: v[1] || '-', appear: v[2] || '-', epistemic: v[3] || '-', expected, actual, state: computePromiseState(actual, expected, maxCh) };
             })
           },
           overflow_refs: data.overflow_refs || []
         };
+        if (state.chartMetric === 'style' && !styleDrift?.available) state.chartMetric = 'words';
         state.qaRhythm = rhythm;
         state.selectedVolIdx = 0;
         state.view = 'qa';
@@ -1676,9 +2386,9 @@
 
       return `
         <div class="page-header">
-          <h1 class="page-title">项目全景与整合优化路线图（v2.0.0）</h1>
+          <h1 class="page-title">项目全景与整合优化路线图（v2.1.0）</h1>
           <p class="page-desc">
-            遵循 Agent Skills 三层渐进式披露标准与 2026 番茄平台新规（分级完本签约 / 取消推荐保底 / AI 生成内容标识），将创作方法论、10 命令 Python CLI 门禁、17 份模板与 5 视图可视化工作台彻底打通。
+            遵循 Agent Skills 三层渐进式披露标准与 2026 番茄平台新规（分级完本签约 / 取消推荐保底 / AI 生成内容标识），将创作方法论、11 命令 Python CLI 门禁（含 134 维 style-drift）、17 份模板与 5 视图可视化工作台彻底打通。
           </p>
         </div>
 
@@ -1695,8 +2405,8 @@
           </div>
           <div class="kpi-cell">
             <div class="kpi-label">CLI 工程门禁能力</div>
-            <div class="kpi-value tabular">10 命令</div>
-            <div class="kpi-foot">含接缝微倒带、声线核查、溢出审计与双测试</div>
+            <div class="kpi-value tabular">11 命令</div>
+            <div class="kpi-foot">含接缝微倒带、说话人声线、134 维文风漂移与双测试</div>
           </div>
           <div class="kpi-cell">
             <div class="kpi-label">全量优化路线图</div>
@@ -1727,8 +2437,8 @@
         <section class="section">
           <div class="section-head">
             <div>
-              <h2 class="section-title">02. 深度梳理诊断与 v2.0.0 整合对照</h2>
-              <p class="section-sub">覆盖规则同源、2026 平台提审门禁、文档重构与工作台全链路闭环</p>
+              <h2 class="section-title">02. 深度梳理诊断与 v2.1.0 整合对照</h2>
+              <p class="section-sub">覆盖三端规则同源、2026 平台提审门禁、134 维文风联动与工作台全链路闭环</p>
             </div>
           </div>
           <div class="table-wrap">
@@ -1737,7 +2447,7 @@
                 <tr>
                   <th style="width:15%">梳理维度</th>
                   <th style="width:32%">原项目短板与外部挑战</th>
-                  <th style="width:35%">v2.0.0 整合优化落地</th>
+                  <th style="width:35%">v2.1.0 整合优化落地</th>
                   <th style="width:18%">自动化验证</th>
                 </tr>
               </thead>
@@ -1836,25 +2546,37 @@
     }
 
     // =========================================================================
-    // 8. View 2: Manuscript QA Dashboard (+ Seam & Voice Consistency Panel)
+    // 8. View 2: Manuscript QA Dashboard (+ Seam, Voice & Style-Drift Panels)
     // =========================================================================
-    function buildTrendChartSvg(chapters, metric, rhythm) {
+    function buildTrendChartSvg(chapters, metric, rhythm, styleDrift = null) {
       if (!chapters.length) return '<div class="empty-state"><div class="empty-title">暂无章节数据</div></div>';
       const w = Math.max(820, chapters.length * 60 + 168);
       const h = 224;
       const padL = 52, padR = 116, padT = 18, padB = 34;
       const plotW = w - padL - padR, plotH = h - padT - padB;
 
+      const styleRowMap = new Map((styleDrift?.chapters || []).map(r => [r.chapter, r]));
+      const band = styleDrift?.self_distance_band || {};
+      const accCeil = Number(band.acceptable_ceiling ?? 0.22);
+      const hardCeil = Number(band.hard_fail_ceiling ?? 0.32);
+
       let maxVal = 10, refLines = [];
       if (metric === 'words') {
-        maxVal = Math.ceil(Math.max(3000, ...chapters.map(c => Math.max(c.han, c.fanqie))) / 500) * 500;
+        maxVal = Math.ceil(Math.max(3000, ...chapters.map(c => Math.max(c.han || 0, c.fanqie || 0))) / 500) * 500;
         const target = state.workspace.book.target_chapter_words || 2200;
         refLines = [{ y: target, label: `目标 ${target}`, color: '#0284c7' }];
       } else if (metric === 'dialogue') {
-        maxVal = Math.ceil(Math.max(40, ...chapters.map(c => c.quoted_pct)) / 10) * 10;
-        if (rhythm === 'fast') refLines = [{ y: 18, label: '下限 18%', color: '#b45309' }, { y: 26, label: '上限 26%', color: '#0284c7' }];
+        maxVal = Math.ceil(Math.max(60, ...chapters.map(c => Number(c.quoted_pct || 0))) / 10) * 10;
+        if (rhythm === 'fast') refLines = [{ y: 18, label: '下限 18%', color: '#b45309' }, { y: FAST_DIALOGUE_MAX_PCT, label: `上限 ${FAST_DIALOGUE_MAX_PCT}%`, color: '#0284c7' }];
+      } else if (metric === 'style') {
+        const styleDists = chapters.map(c => Number(styleRowMap.get(c.chapter)?.distance || 0));
+        maxVal = Math.max(0.4, Math.ceil(Math.max(hardCeil * 1.15, ...styleDists) * 10) / 10);
+        refLines = [
+          { y: accCeil, label: `绿线 ${accCeil.toFixed(2)}`, color: '#0284c7' },
+          { y: hardCeil, label: `红线 ${hardCeil.toFixed(2)}`, color: '#b91c1c' }
+        ];
       } else {
-        maxVal = Math.ceil(Math.max(15, ...chapters.map(c => c.excl_per_1k)) / 3) * 3;
+        maxVal = Math.ceil(Math.max(15, ...chapters.map(c => Number(c.excl_per_1k || 0))) / 3) * 3;
         refLines = [{ y: 12, label: '复核线 12/千', color: '#b91c1c' }];
       }
 
@@ -1863,9 +2585,11 @@
       const barW = Math.min(28, step * 0.56);
 
       const gridTicks = [0, 0.25, 0.5, 0.75, 1].map(f => {
-        const val = Math.round(maxVal * f), y = yScale(val);
+        const rawTick = maxVal * f;
+        const valLabel = metric === 'style' ? rawTick.toFixed(2) : String(Math.round(rawTick));
+        const y = yScale(rawTick);
         return `<line x1="${padL}" y1="${y}" x2="${w - padR}" y2="${y}" stroke="#e2e8f0" stroke-width="1" />
-                <text x="${padL - 8}" y="${y + 4}" text-anchor="end" font-size="11" fill="#64748b" font-family="var(--font-mono)">${val}</text>`;
+                <text x="${padL - 8}" y="${y + 4}" text-anchor="end" font-size="11" fill="#64748b" font-family="var(--font-mono)">${valLabel}</text>`;
       }).join('');
 
       const refsSvg = refLines.map(r => {
@@ -1880,17 +2604,25 @@
         const hasHint = (ch.hints || []).length > 0;
         let inner = '';
         if (metric === 'words') {
-          const yFq = yScale(ch.fanqie), yHan = yScale(ch.han);
+          const yFq = yScale(ch.fanqie || 0), yHan = yScale(ch.han || 0);
           const fillHan = hasHard ? '#b91c1c' : hasHint ? '#0284c7' : '#0f172a';
           inner = `<rect x="${cx - barW / 2}" y="${yFq}" width="${barW}" height="${Math.max(1, padT + plotH - yFq)}" rx="2" fill="#e2e8f0" />
                    <rect x="${cx - barW / 2}" y="${yHan}" width="${barW}" height="${Math.max(1, padT + plotH - yHan)}" rx="2" fill="${fillHan}" />`;
         } else if (metric === 'dialogue') {
-          const yV = yScale(ch.quoted_pct);
-          const fill = (rhythm === 'fast' && ch.han >= 1000 && ch.quoted_pct < 18) ? '#b45309' : '#0284c7';
+          const qp = Number(ch.quoted_pct || 0);
+          const yV = yScale(qp);
+          const fill = (rhythm === 'fast' && (ch.han || 0) >= 1000 && (qp < 18 || qp > FAST_DIALOGUE_MAX_PCT)) ? '#b45309' : '#0284c7';
+          inner = `<rect x="${cx - barW / 2}" y="${yV}" width="${barW}" height="${Math.max(2, padT + plotH - yV)}" rx="2" fill="${fill}" />`;
+        } else if (metric === 'style') {
+          const sr = styleRowMap.get(ch.chapter);
+          const dist = typeof sr?.distance === 'number' ? sr.distance : 0;
+          const yV = yScale(dist);
+          const fill = sr?.status === 'failed' ? '#b91c1c' : sr?.status === 'advisory' ? '#b45309' : (sr && typeof sr.distance === 'number') ? '#0284c7' : '#cbd5e1';
           inner = `<rect x="${cx - barW / 2}" y="${yV}" width="${barW}" height="${Math.max(2, padT + plotH - yV)}" rx="2" fill="${fill}" />`;
         } else {
-          const yV = yScale(ch.excl_per_1k);
-          const fill = ch.excl_per_1k > 12 ? '#b91c1c' : (ch.han >= 2000 && ch.excl_per_1k === 0 ? '#b45309' : '#0284c7');
+          const ep = Number(ch.excl_per_1k || 0);
+          const yV = yScale(ep);
+          const fill = ep > 12 ? '#b91c1c' : ((ch.han || 0) >= 2000 && ep === 0 ? '#b45309' : '#0284c7');
           inner = `<rect x="${cx - barW / 2}" y="${yV}" width="${barW}" height="${Math.max(2, padT + plotH - yV)}" rx="2" fill="${fill}" />`;
         }
         return `
@@ -1912,12 +2644,15 @@
       const totHan = chapters.reduce((s, c) => s + (c.han || 0), 0);
       const totFq = chapters.reduce((s, c) => s + (c.fanqie || 0), 0);
       const cnt = Math.max(chapters.length, 1);
-      const avgQ = (chapters.reduce((s, c) => s + (c.quoted_pct || 0), 0) / cnt).toFixed(1);
-      const avgE = (chapters.reduce((s, c) => s + (c.excl_per_1k || 0), 0) / cnt).toFixed(1);
+      const avgQ = (chapters.reduce((s, c) => s + Number(c.quoted_pct || 0), 0) / cnt).toFixed(1);
+      const avgE = (chapters.reduce((s, c) => s + Number(c.excl_per_1k || 0), 0) / cnt).toFixed(1);
       const hardCount = chapters.filter(c => (c.hard || []).length > 0).length;
       const hintCount = chapters.filter(c => (c.hints || []).length > 0).length;
       const seams = ws.seam_issues || [];
       const voices = ws.voice_issues || [];
+      const styleDrift = ws.style_drift || null;
+      const hasStyleChart = Boolean(styleDrift?.available);
+      const activeMetric = (state.chartMetric === 'style' && !hasStyleChart) ? 'words' : state.chartMetric;
 
       const pub = Number(ws.book.published_chapter || 0);
       const daily = Math.max(1, Number(ws.book.daily_target || 4000));
@@ -1936,11 +2671,15 @@
         return true;
       });
 
+      const sdBand = styleDrift?.self_distance_band || {};
+      const sdRowByCh = new Map((styleDrift?.chapters || []).map(r => [r.chapter, r]));
+      const flaggedStyleRows = (styleDrift?.chapters || []).filter(r => r.status === 'failed' || r.status === 'advisory');
+
       return `
         <div class="page-header">
           <h1 class="page-title">书稿质检仪表盘 · ${esc(ws.book.title)}</h1>
           <p class="page-desc">
-            ${esc(ws.book.genre)} · ${esc(ws.book.perspective)} · 同源执行 qa / seam-check / check-voice 规则。点击任意柱体、接缝提示或章节行即可展开原文定位抽屉。
+            ${esc(ws.book.genre)} · ${esc(ws.book.perspective)} · 同源执行 qa / seam-check / check-voice / style-drift 规则。点击任意柱体、接缝声线提示或章节行即可展开原文定位抽屉。
           </p>
         </div>
 
@@ -1958,12 +2697,12 @@
           <div class="kpi-cell">
             <div class="kpi-label">纯对话汉字均值</div>
             <div class="kpi-value tabular">${avgQ}%</div>
-            <div class="kpi-foot">${state.qaRhythm === 'fast' ? '快爽参考 20%–26%（低于 18% 提示回看）' : `${rhythmLabel(state.qaRhythm)}档不设低对话误杀阈值`}</div>
+            <div class="kpi-foot">${state.qaRhythm === 'fast' ? '快爽参考 18%–50%（低于 18% 或高于 50% 提示回看）' : `${rhythmLabel(state.qaRhythm)}档不设低对话误杀阈值`}</div>
           </div>
           <div class="kpi-cell">
             <div class="kpi-label">机械风险与跨章体检</div>
             <div class="kpi-value tabular">${hardCount} 阻断 / ${hintCount} 线索</div>
-            <div class="kpi-foot">感叹号均值 ${avgE}/千字 · 接缝 ${seams.length} · 声线 ${voices.length}</div>
+            <div class="kpi-foot">感叹号均值 ${avgE}/千字 · 接缝 ${seams.length} · 声线 ${voices.length}${hasStyleChart ? ` · 漂移 ${styleDrift.drift_chapters.length}` : ''}</div>
           </div>
         </div>
 
@@ -1974,22 +2713,27 @@
               <p class="section-sub">点击柱体直接打开对应章节原文定位</p>
             </div>
             <div class="segmented" role="group" aria-label="切换图表指标">
-              <button class="seg-btn ${state.chartMetric === 'words' ? 'active' : ''}" data-chart-metric="words" type="button">双口径字数</button>
-              <button class="seg-btn ${state.chartMetric === 'dialogue' ? 'active' : ''}" data-chart-metric="dialogue" type="button">对话占比 (%)</button>
-              <button class="seg-btn ${state.chartMetric === 'excl' ? 'active' : ''}" data-chart-metric="excl" type="button">感叹号 (/千字)</button>
+              <button class="seg-btn ${activeMetric === 'words' ? 'active' : ''}" data-chart-metric="words" type="button">双口径字数</button>
+              <button class="seg-btn ${activeMetric === 'dialogue' ? 'active' : ''}" data-chart-metric="dialogue" type="button">对话占比 (%)</button>
+              <button class="seg-btn ${activeMetric === 'excl' ? 'active' : ''}" data-chart-metric="excl" type="button">感叹号 (/千字)</button>
+              ${hasStyleChart ? `<button class="seg-btn ${activeMetric === 'style' ? 'active' : ''}" data-chart-metric="style" type="button">文风距离 (D_HC)</button>` : ''}
             </div>
           </div>
           <div class="chart-box">
-            <div class="chart-svg-wrap">${buildTrendChartSvg(chapters, state.chartMetric, state.qaRhythm)}</div>
+            <div class="chart-svg-wrap">${buildTrendChartSvg(chapters, activeMetric, state.qaRhythm, styleDrift)}</div>
             <div class="chart-legend">
-              ${state.chartMetric === 'words' ? `
+              ${activeMetric === 'words' ? `
                 <span><i class="legend-swatch" style="background:#0f172a"></i>纯汉字（正常）</span>
                 <span><i class="legend-swatch" style="background:#0284c7"></i>纯汉字（含编辑线索）</span>
                 <span><i class="legend-swatch" style="background:#b91c1c"></i>纯汉字（含硬阻断）</span>
                 <span><i class="legend-swatch" style="background:#e2e8f0"></i>番茄估算口径增量</span>
-              ` : state.chartMetric === 'dialogue' ? `
+              ` : activeMetric === 'dialogue' ? `
                 <span><i class="legend-swatch" style="background:#0284c7"></i>引号内纯汉字占比</span>
-                <span><i class="legend-swatch" style="background:#b45309"></i>快爽档低于 18% 复核线索</span>
+                <span><i class="legend-swatch" style="background:#b45309"></i>快爽档低于 18% 或高于 50% 复核线索</span>
+              ` : activeMetric === 'style' ? `
+                <span><i class="legend-swatch" style="background:#0284c7"></i>稳定区间 (D_HC ≤ ${Number(sdBand.acceptable_ceiling ?? 0.22).toFixed(2)})</span>
+                <span><i class="legend-swatch" style="background:#b45309"></i>轻微偏移预警 (ADVISORY)</span>
+                <span><i class="legend-swatch" style="background:#b91c1c"></i>显著文风漂移 (DRIFT &gt; ${Number(sdBand.hard_fail_ceiling ?? 0.32).toFixed(2)})</span>
               ` : `
                 <span><i class="legend-swatch" style="background:#0284c7"></i>正常感叹号密度</span>
                 <span><i class="legend-swatch" style="background:#b91c1c"></i>高于 12/千字高密预警</span>
@@ -2023,12 +2767,40 @@
                 <div class="ledger-row">
                   <div class="act-header">
                     <span class="cell-title status-warn">${esc(v.cid)} 第 ${v.line} 行 · ${esc(v.character)}</span>
-                    <button class="chapter-link-btn" data-open-chapter="${v.chapter}" type="button">定位原文</button>
+                    <button class="chapter-link-btn" data-open-chapter="${v.chapter}" data-open-line="${v.line}" type="button">定位原文</button>
                   </div>
                   <div class="cell-meta">检出「<strong style="color:var(--danger)">${esc(v.found)}</strong>」（核对是否应为「${esc(v.expected)}」）· ${esc(v.snippet)}</div>
                 </div>
               `).join('') : '<p class="section-sub status-ok">未检出锁定自称违例或经典自称混用漂移。</p>'}
             </div>
+          </div>
+        </section>
+
+        <section class="section">
+          <div class="flat-panel">
+            <div class="panel-kicker">134 维文风漂移监测 · novel.py style-drift</div>
+            ${hasStyleChart ? `
+              <div class="act-header" style="margin-bottom:8px">
+                <h3 class="panel-title" style="margin:0">${styleDrift.mode === 'gate' ? '外置 style_gate.json 门禁比对' : '开篇章节 LOO 自建基线监测'} · ${esc(styleDrift.source || '')}</h3>
+                <span class="cell-meta tabular" style="margin:0">均值 D_HC=${Number(styleDrift.mean_distance || 0).toFixed(4)} · 峰值 ${Number(styleDrift.max_distance || 0).toFixed(4)} · 绿线≤${Number(sdBand.acceptable_ceiling ?? 0.22).toFixed(4)} / 红线&gt;${Number(sdBand.hard_fail_ceiling ?? 0.32).toFixed(4)}</span>
+              </div>
+              ${flaggedStyleRows.length ? flaggedStyleRows.map(sr => {
+                const overStr = (sr.top_overused || []).slice(0, 2).map(x => `${x.label}(${x.ratio}x)`).join(' / ');
+                const underStr = (sr.top_underused || []).slice(0, 2).map(x => x.label).join(' / ');
+                return `
+                  <div class="ledger-row">
+                    <div class="act-header">
+                      <span class="cell-title tabular ${sr.status === 'failed' ? 'status-danger' : 'status-warn'}">${esc(sr.cid)} · D_HC=${Number(sr.distance || 0).toFixed(4)} [${sr.status === 'failed' ? 'DRIFT 漂移' : 'ADVISORY 预警'}]</span>
+                      <button class="chapter-link-btn" data-open-chapter="${sr.chapter}" type="button">检视归因</button>
+                    </div>
+                    <div class="cell-meta">${overStr ? `过量：${esc(overStr)}` : ''}${overStr && underStr ? ' ｜ ' : ''}${underStr ? `偏弱：${esc(underStr)}` : ''}</div>
+                  </div>
+                `;
+              }).join('') : '<p class="section-sub status-ok">全部章节 134 维虚词/标点/句长指纹均落在基线绿线阈值以内，文风稳定。</p>'}
+            ` : `
+              <h3 class="panel-title">文风基线待建立</h3>
+              <p class="section-sub">${esc(styleDrift?.reason || '至少需要 3 章非空正文（每章≥200字）或载入 设定/style_gate.json 后启用 134 维文风漂移监测。')}</p>
+            `}
           </div>
         </section>
 
@@ -2065,7 +2837,7 @@
               <button class="seg-btn ${state.qaFilter === 'ALL' ? 'active' : ''}" data-qa-filter="ALL" type="button">全部 (${chapters.length})</button>
               <button class="seg-btn ${state.qaFilter === 'hard' ? 'active' : ''}" data-qa-filter="hard" type="button">硬阻断 (${hardCount})</button>
               <button class="seg-btn ${state.qaFilter === 'hints' ? 'active' : ''}" data-qa-filter="hints" type="button">编辑线索 (${hintCount})</button>
-              <button class="seg-btn ${state.qaFilter === 'clean' ? 'active' : ''}" data-qa-filter="clean" type="button">无提示 (${chapters.length - chapters.filter(c => c.hard.length || c.hints.length).length})</button>
+              <button class="seg-btn ${state.qaFilter === 'clean' ? 'active' : ''}" data-qa-filter="clean" type="button">无提示 (${chapters.length - chapters.filter(c => (c.hard || []).length || (c.hints || []).length).length})</button>
             </div>
             <input type="search" class="input-box" id="qaSearchInput" placeholder="按章号或标题搜索..." value="${esc(state.qaSearch)}" />
           </div>
@@ -2087,15 +2859,20 @@
                 </thead>
                 <tbody>
                   ${filtered.map(ch => {
-                    const hasHard = (ch.hard || []).length > 0, hasHint = (ch.hints || []).length > 0;
+                    const chHard = ch.hard || [], chHints = ch.hints || [];
+                    const hasHard = chHard.length > 0, hasHint = chHints.length > 0;
                     const lpCount = (ch.long_paragraphs || []).length;
-                    const allIssues = [...(ch.hard || []), ...(ch.hints || [])];
+                    const qp = Number(ch.quoted_pct || 0);
+                    const ep = Number(ch.excl_per_1k || 0);
+                    const sdRow = sdRowByCh.get(ch.chapter);
+                    const sdNote = (sdRow && typeof sdRow.distance === 'number') ? `D_HC=${sdRow.distance.toFixed(3)}` : '';
+                    const allIssues = [...chHard, ...chHints];
                     const summaryText = allIssues.length
                       ? allIssues.slice(0, 2).map(x => x.message).join('；') + (allIssues.length > 2 ? ` 等 ${allIssues.length} 项` : '')
-                      : '未发现机械异常线索';
+                      : (sdNote ? `未发现机械异常线索 · ${sdNote}` : '未发现机械异常线索');
                     const statusLabel = hasHard
-                      ? `<span class="status-danger">硬阻断 · ${ch.hard.length} 项</span>`
-                      : hasHint ? `<span class="status-warn">待复核 · ${ch.hints.length} 项</span>` : `<span class="status-ok">正常通过</span>`;
+                      ? `<span class="status-danger">硬阻断 · ${chHard.length} 项</span>`
+                      : hasHint ? `<span class="status-warn">待复核 · ${chHints.length} 项</span>` : `<span class="status-ok">正常通过</span>`;
                     return `
                       <tr class="clickable" data-open-chapter="${ch.chapter}">
                         <td>
@@ -2104,10 +2881,10 @@
                         </td>
                         <td class="num-col tabular">${fmtNum(ch.han)}</td>
                         <td class="num-col tabular" style="color:var(--muted)">${fmtNum(ch.fanqie)}</td>
-                        <td class="num-col tabular ${(state.qaRhythm === 'fast' && ch.han >= 1000 && ch.quoted_pct < 18) ? 'status-warn' : ''}">${ch.quoted_pct.toFixed(1)}%</td>
-                        <td class="num-col tabular ${ch.excl_per_1k > 12 ? 'status-danger' : ''}">${ch.excl_per_1k.toFixed(1)}</td>
+                        <td class="num-col tabular ${(state.qaRhythm === 'fast' && (ch.han || 0) >= 1000 && (qp < 18 || qp > FAST_DIALOGUE_MAX_PCT)) ? 'status-warn' : ''}">${qp.toFixed(1)}%</td>
+                        <td class="num-col tabular ${ep > 12 ? 'status-danger' : ''}">${ep.toFixed(1)}</td>
                         <td class="num-col tabular ${lpCount ? 'status-warn' : 'status-muted'}">${lpCount ? `${lpCount} 段` : '0'}</td>
-                        <td><div>${statusLabel}</div><div class="cell-meta">${esc(summaryText)}</div></td>
+                        <td><div>${statusLabel}${sdNote ? ` <span class="tabular cell-meta" style="display:inline;margin-left:6px">${sdNote}</span>` : ''}</div><div class="cell-meta">${esc(summaryText)}</div></td>
                         <td class="num-col"><span class="status-accent" style="font-size:12.5px">检视原文</span></td>
                       </tr>
                     `;
@@ -2253,9 +3030,10 @@
         `;
       } else {
         const refs = ws.overflow_refs || [];
+        const maxLoadedCh = ws.chapters.length ? Math.max(...ws.chapters.map(c => Number(c.chapter || 0))) : 0;
         tabContent = refs.length ? `
           <div class="notice-box danger" style="margin-bottom:16px">
-            <strong>检出 ${refs.length} 处大于当前最大章号（${ws.chapters.length ? cid(ws.chapters[ws.chapters.length - 1].chapter) : 'C000'}）的溢出旧章号引用</strong>
+            <strong>检出 ${refs.length} 处大于当前最大章号（${maxLoadedCh ? cid(maxLoadedCh) : 'C000'}）的溢出旧章号引用</strong>
             <div style="margin-top:4px;color:var(--ink-secondary)">合章或拆章重排章号后，严禁只改正文文件名而留下旧章号残留（与 CLI 命令 <code>novel.py audit-refs</code> 同源）。</div>
           </div>
           <div class="table-wrap">
@@ -2399,11 +3177,11 @@
       const qaB = inspectChapter(state.reviewDraftB, state.qaRhythm);
 
       const leftObj = state.blindSwapped
-        ? { key: 'B', label: state.blindMasked ? '匿名候选稿 #1' : '候选稿 B（结构重修稿）', text: state.reviewDraftB, qa: qaB }
-        : { key: 'A', label: state.blindMasked ? '匿名候选稿 #1' : '候选稿 A（初稿样本）', text: state.reviewDraftA, qa: qaA };
+        ? { slot: 'left', actualKey: 'B', label: state.blindMasked ? '匿名候选稿 #1' : '候选稿 B（结构重修稿）', text: state.reviewDraftB, qa: qaB }
+        : { slot: 'left', actualKey: 'A', label: state.blindMasked ? '匿名候选稿 #1' : '候选稿 A（初稿样本）', text: state.reviewDraftA, qa: qaA };
       const rightObj = state.blindSwapped
-        ? { key: 'A', label: state.blindMasked ? '匿名候选稿 #2' : '候选稿 A（初稿样本）', text: state.reviewDraftA, qa: qaA }
-        : { key: 'B', label: state.blindMasked ? '匿名候选稿 #2' : '候选稿 B（结构重修稿）', text: state.reviewDraftB, qa: qaB };
+        ? { slot: 'right', actualKey: 'A', label: state.blindMasked ? '匿名候选稿 #2' : '候选稿 A（初稿样本）', text: state.reviewDraftA, qa: qaA }
+        : { slot: 'right', actualKey: 'B', label: state.blindMasked ? '匿名候选稿 #2' : '候选稿 B（结构重修稿）', text: state.reviewDraftB, qa: qaB };
 
       const dims = [
         { key: 'emotion', label: '1. 情绪价值', desc: '承诺的爽、笑、燃、悬疑或关系体验是否真实落地' },
@@ -2420,23 +3198,24 @@
         { key: 'seam', label: '上下章接缝顺畅，无微倒带（同一动作/震惊情绪重复演一遍）' },
         { key: 'reset', label: '无跨卷情绪或真相重置、无局部动作重置、无空间瞬移' },
         { key: 'pov', label: '严格遵守本书视角与四层知情边界（世界事实/读者已见/人物已知/证据范围）' },
-        { key: 'voice', label: '关键人名、专属自称、道具形态与境界口径一致，无溢出旧章号残留' }
+        { key: 'voice', label: '关键人名、专属自称、道具形态与境界口径一致，无溢出旧章号残留' },
+        { key: 'published', label: '不擅改已发布章节的既成事实与读者已知约定' }
       ];
       const failedVetos = vetoList.filter(v => !state.vetoGates[v.key]);
       const belowRef = dims.filter(d => Number(state.scores[d.key]) < 8.7);
 
-      const renderPane = (pane, slotId) => {
-        const aiHits = pane.qa.hints.filter(h => h.type === 'ai_cliche' || h.type === 'pseudo_hook' || h.type === 'omniscient').length;
+      const renderPane = pane => {
+        const aiHits = pane.qa.hints.filter(h => h.type === 'ai_cliche' || h.type === 'pseudo_hook' || h.type === 'omniscient' || h.type === 'rhythm_flatness').length;
         return `
-          <div class="flat-panel">
+          <div class="flat-panel" data-pane-slot="${pane.slot}">
             <div class="act-header" style="margin-bottom:8px">
               <div class="panel-title" style="margin:0">${esc(pane.label)}</div>
-              <div class="cell-meta tabular" style="margin:0">
+              <div class="cell-meta tabular" data-pane-metrics="${pane.slot}" style="margin:0">
                 纯汉字 ${fmtNum(pane.qa.han)} · 番茄约 ${fmtNum(pane.qa.fanqie)} · 对话 ${pane.qa.quoted_pct.toFixed(1)}% · 叹号 ${pane.qa.excl_per_1k.toFixed(1)}/千字
               </div>
             </div>
-            <textarea class="textarea-box" data-draft-key="${pane.key}" aria-label="${esc(pane.label)}">${esc(pane.text)}</textarea>
-            <div class="cell-meta" style="margin-top:8px">
+            <textarea class="textarea-box" data-draft-slot="${pane.slot}" aria-label="${esc(pane.label)}">${esc(pane.text)}</textarea>
+            <div class="cell-meta" data-pane-summary="${pane.slot}" style="margin-top:8px">
               机械复核摘要：
               <span class="${pane.qa.hard.length ? 'status-danger' : 'status-ok'}">${pane.qa.hard.length} 硬阻断</span> ·
               <span class="${aiHits ? 'status-warn' : 'status-ok'}">${aiHits} 处 AI 腔/伪钩子/全知线索</span> ·
@@ -2445,6 +3224,12 @@
           </div>
         `;
       };
+
+      const winnerChoices = [
+        { val: leftObj.actualKey, label: state.blindMasked ? '判胜：匿名 #1' : `判胜：${leftObj.actualKey} 稿` },
+        { val: rightObj.actualKey, label: state.blindMasked ? '判胜：匿名 #2' : `判胜：${rightObj.actualKey} 稿` },
+        { val: 'tie', label: '平局（各取所长）' }
+      ];
 
       return `
         <div class="page-header">
@@ -2461,14 +3246,19 @@
               <p class="section-sub">可直接粘贴两份候选稿正文，实时计算双口径字数、对话占比、感叹号与 AI 腔线索差异</p>
             </div>
             <div class="toolbar-group">
+              <div class="segmented" role="group" aria-label="盲评判胜选择">
+                ${winnerChoices.map(w => `
+                  <button class="seg-btn ${state.blindWinner === w.val ? 'active' : ''}" data-blind-winner="${w.val}" type="button">${esc(w.label)}</button>
+                `).join('')}
+              </div>
               <button class="btn-outline" id="btnToggleBlind" type="button">
                 ${state.blindMasked ? '揭晓稿件来源' : '开启盲评洗牌（隐藏来源）'}
               </button>
             </div>
           </div>
           <div class="two-col-equal">
-            ${renderPane(leftObj, 'left')}
-            ${renderPane(rightObj, 'right')}
+            ${renderPane(leftObj)}
+            ${renderPane(rightObj)}
           </div>
         </section>
 
@@ -2483,7 +3273,7 @@
             </div>
           </div>
 
-          <div class="notice-box ${failedVetos.length ? 'danger' : 'ok'}" style="margin-bottom:16px">
+          <div class="notice-box ${failedVetos.length ? 'danger' : 'ok'}" id="reviewNoticeBox" style="margin-bottom:16px">
             ${failedVetos.length
               ? `<strong>连续性一票否决已触发（${failedVetos.length} 项红线未通过）</strong>：即便六维均分达到 ${meanScore} 分，存在连续性硬伤的稿件也不宜判胜或直接发布，请先做最小手术修复。`
               : `<strong>连续性硬伤核验全部通过</strong> · 当前六维均分 <strong class="tabular">${meanScore} / 10.0</strong>${belowRef.length ? ` · 低于 8.7 筛查线维度：${belowRef.map(d => d.label).join('、')}` : ' · 全部维度高于 8.7 参考线'}。`}
@@ -2532,27 +3322,43 @@
     // =========================================================================
     // 12. Slide-over Chapter Inspector Drawer
     // =========================================================================
-    function openChapterDrawer(chapterNum) {
+    function openChapterDrawer(chapterNum, jumpLine = null) {
       const ch = state.workspace.chapters.find(c => c.chapter === Number(chapterNum));
       if (!ch) { showToast(`当前书稿尚未载入 ${cid(chapterNum)} 正文`); return; }
       state.drawerChapter = ch;
 
+      const styleEntry = (state.workspace.style_drift?.chapters || []).find(r => r.chapter === ch.chapter);
+      const sdMeta = (styleEntry && typeof styleEntry.distance === 'number')
+        ? ` · 文风 D_HC=${styleEntry.distance.toFixed(4)} (${styleEntry.status.toUpperCase()})` : '';
+
       $('#drawerTitle').textContent = `${ch.cid} · ${ch.title || '（无章题）'}`;
-      $('#drawerMeta').textContent = `纯汉字 ${fmtNum(ch.han)} · 番茄估算约 ${fmtNum(ch.fanqie)} · 对话 ${ch.quoted_pct.toFixed(1)}% · 感叹号 ${ch.excl_per_1k.toFixed(1)}/千字`;
+      $('#drawerMeta').textContent = `纯汉字 ${fmtNum(ch.han)} · 番茄估算约 ${fmtNum(ch.fanqie)} · 对话 ${Number(ch.quoted_pct || 0).toFixed(1)}% · 感叹号 ${Number(ch.excl_per_1k || 0).toFixed(1)}/千字${sdMeta}`;
 
       const voiceHits = (state.workspace.voice_issues || [])
         .filter(v => v.chapter === ch.chapter)
         .map(v => ({ line: v.line, level: 'hint', message: `第${v.line}行声线自称漂移线索（${v.character}：出现「${v.found}」，核对「${v.expected}」）` }));
 
+      const styleHits = [];
+      if (styleEntry && typeof styleEntry.distance === 'number' && (styleEntry.status === 'advisory' || styleEntry.status === 'failed')) {
+        const overStr = (styleEntry.top_overused || []).slice(0, 3).map(x => `${x.label}(${x.ratio}x)`).join('、');
+        const underStr = (styleEntry.top_underused || []).slice(0, 3).map(x => x.label).join('、');
+        styleHits.push({
+          line: null,
+          level: styleEntry.status === 'failed' ? 'hard' : 'hint',
+          message: `134维文风偏移 D_HC=${styleEntry.distance.toFixed(4)}${overStr ? `｜过量：${overStr}` : ''}${underStr ? `｜偏弱：${underStr}` : ''}`
+        });
+      }
+
       const allIssues = [
         ...(ch.hard || []).map(x => ({ ...x, level: 'hard' })),
         ...(ch.hints || []).map(x => ({ ...x, level: 'hint' })),
-        ...voiceHits
+        ...voiceHits,
+        ...styleHits
       ];
 
       $('#drawerIssues').innerHTML = allIssues.length ? allIssues.map(iss => `
         <button class="issue-jump" data-jump-line="${iss.line || ''}" type="button">
-          <span class="${iss.level === 'hard' ? 'status-danger' : 'status-warn'}">${iss.level === 'hard' ? '硬阻断' : '线索'} · ${esc(iss.message)}</span>
+          <span class="${iss.level === 'hard' ? 'status-danger' : 'status-warn'}">${iss.level === 'hard' ? '阻断/预警' : '线索'} · ${esc(iss.message)}</span>
           <span class="tabular" style="color:var(--muted);font-size:11.5px">${iss.line ? `第 ${iss.line} 行` : '全章指标'}</span>
         </button>
       `).join('') : '<div class="status-ok" style="font-size:13px">本章未检出硬阻断或机械编辑线索。</div>';
@@ -2576,6 +3382,14 @@
       $('#drawerBackdrop').classList.add('open');
       $('#inspectorDrawer').classList.add('open');
       $('#inspectorDrawer').setAttribute('aria-hidden', 'false');
+      if (jumpLine) {
+        const scrollFn = () => {
+          const targetEl = document.getElementById(`prose-line-${jumpLine}`);
+          if (targetEl) targetEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        };
+        if (typeof requestAnimationFrame === 'function') requestAnimationFrame(scrollFn);
+        else scrollFn();
+      }
     }
 
     function closeChapterDrawer() {
@@ -2609,13 +3423,50 @@
       bindViewHandlers();
     }
 
+    function bindImeInput(el, commitFn, restoreFn) {
+      if (!el) return;
+      let isComposing = false;
+      el.addEventListener('compositionstart', () => { isComposing = true; });
+      el.addEventListener('compositionend', e => {
+        isComposing = false;
+        commitFn(e.target.value);
+        if (restoreFn) restoreFn(e.target);
+      });
+      el.addEventListener('input', e => {
+        if (isComposing || e.isComposing) return;
+        commitFn(e.target.value);
+        if (restoreFn) restoreFn(e.target);
+      });
+    }
+
+    function updateReviewNoticeInPlace() {
+      const box = $('#reviewNoticeBox');
+      if (!box) return;
+      const dims = [
+        { key: 'emotion', label: '1. 情绪价值' },
+        { key: 'hook', label: '2. 追读动力或余韵' },
+        { key: 'pov', label: '3. 视角与知情' },
+        { key: 'voice', label: '4. 人物声音与关系' },
+        { key: 'rhythm', label: '5. 节奏与因果接缝' },
+        { key: 'style', label: '6. 表达与文风' }
+      ];
+      const scoreVals = dims.map(d => Number(state.scores[d.key] || 0));
+      const meanScore = (scoreVals.reduce((a, b) => a + b, 0) / dims.length).toFixed(2);
+      const failedCount = Object.values(state.vetoGates).filter(v => !v).length;
+      const belowRef = dims.filter(d => Number(state.scores[d.key]) < 8.7);
+      box.className = `notice-box ${failedCount ? 'danger' : 'ok'}`;
+      box.innerHTML = failedCount
+        ? `<strong>连续性一票否决已触发（${failedCount} 项红线未通过）</strong>：即便六维均分达到 ${meanScore} 分，存在连续性硬伤的稿件也不宜判胜或直接发布，请先做最小手术修复。`
+        : `<strong>连续性硬伤核验全部通过</strong> · 当前六维均分 <strong class="tabular">${meanScore} / 10.0</strong>${belowRef.length ? ` · 低于 8.7 筛查线维度：${belowRef.map(d => d.label).join('、')}` : ' · 全部维度高于 8.7 参考线'}。`;
+    }
+
     function bindViewHandlers() {
       // Overview
       $$('[data-rm-priority]').forEach(b => b.addEventListener('click', () => { state.rmPriority = b.dataset.rmPriority; render(); }));
       $('#rmDomainSelect')?.addEventListener('change', e => { state.rmDomain = e.target.value; render(); });
       $('#rmStatusSelect')?.addEventListener('change', e => { state.rmStatus = e.target.value; render(); });
-      $('#rmSearchInput')?.addEventListener('input', e => {
-        state.rmSearch = e.target.value; const pos = e.target.selectionStart; render();
+      bindImeInput($('#rmSearchInput'), v => { state.rmSearch = v; }, el => {
+        const pos = el.selectionStart; render();
         const next = $('#rmSearchInput'); if (next) { next.focus(); next.setSelectionRange(pos, pos); }
       });
       $('#btnClearRmFilters')?.addEventListener('click', () => { state.rmPriority = 'ALL'; state.rmDomain = 'ALL'; state.rmStatus = 'ALL'; state.rmSearch = ''; render(); });
@@ -2629,7 +3480,7 @@
       }));
       $('#btnResetRoadmap')?.addEventListener('click', () => { state.roadmap = DEFAULT_ROADMAP.map(i => ({ ...i })); saveRoadmapState(state.roadmap); render(); showToast('已重置优化路线图默认进度'); });
       $('#btnExportRoadmap')?.addEventListener('click', () => {
-        const md = ['# 番茄小说工作室 v2.0 · 优化路线图进度', '', '| 编号 | 优先级 | 模块 | 事项 | 状态 |', '|---|---|---|---|---|', ...state.roadmap.map(r => `| ${r.id} | ${r.priority} | ${r.domain} | ${r.title} | ${statusMeta(r.status).text} |`)].join('\n');
+        const md = ['# 番茄小说工作室 v2.1 · 优化路线图进度', '', '| 编号 | 优先级 | 模块 | 事项 | 状态 |', '|---|---|---|---|---|', ...state.roadmap.map(r => `| ${r.id} | ${r.priority} | ${r.domain} | ${r.title} | ${statusMeta(r.status).text} |`)].join('\n');
         downloadTextFile('fanqie-studio-roadmap.md', md);
         showToast('已导出 Markdown 路线图进度清单');
       });
@@ -2638,13 +3489,16 @@
       $$('[data-chart-metric]').forEach(b => b.addEventListener('click', () => { state.chartMetric = b.dataset.chartMetric; render(); }));
       $$('[data-rhythm]').forEach(b => b.addEventListener('click', () => { reevaluateWorkspaceQa(b.dataset.rhythm); render(); showToast(`已切换节奏评估口径为「${rhythmLabel(b.dataset.rhythm)}」`); }));
       $$('[data-qa-filter]').forEach(b => b.addEventListener('click', () => { state.qaFilter = b.dataset.qaFilter; render(); }));
-      $('#qaSearchInput')?.addEventListener('input', e => {
-        state.qaSearch = e.target.value; const pos = e.target.selectionStart; render();
+      bindImeInput($('#qaSearchInput'), v => { state.qaSearch = v; }, el => {
+        const pos = el.selectionStart; render();
         const next = $('#qaSearchInput'); if (next) { next.focus(); next.setSelectionRange(pos, pos); }
       });
       $('#inputPublished')?.addEventListener('change', e => { state.workspace.book.published_chapter = Math.max(0, parseInt(e.target.value || '0', 10)); render(); });
       $('#inputDaily')?.addEventListener('change', e => { state.workspace.book.daily_target = Math.max(500, parseInt(e.target.value || '4000', 10)); render(); });
-      $$('[data-open-chapter]').forEach(el => el.addEventListener('click', () => openChapterDrawer(el.dataset.openChapter)));
+      $$('[data-open-chapter]').forEach(el => el.addEventListener('click', () => {
+        const lineArg = el.dataset.openLine ? Number(el.dataset.openLine) : null;
+        openChapterDrawer(el.dataset.openChapter, lineArg);
+      }));
 
       // Structure
       $$('[data-struct-tab]').forEach(b => b.addEventListener('click', () => { state.structTab = b.dataset.structTab; render(); }));
@@ -2652,21 +3506,25 @@
       $('#btnToggleRawHot')?.addEventListener('click', () => { state.showRawHot = !state.showRawHot; render(); });
       $$('[data-settle]').forEach(cb => cb.addEventListener('change', () => { state.settlement[cb.dataset.settle] = cb.checked; saveSettlementState(state.settlement); }));
       $$('[data-prom-filter]').forEach(b => b.addEventListener('click', () => { state.promiseFilter = b.dataset.promFilter; render(); }));
-      $('#promSearchInput')?.addEventListener('input', e => {
-        state.promiseSearch = e.target.value; const pos = e.target.selectionStart; render();
+      bindImeInput($('#promSearchInput'), v => { state.promiseSearch = v; }, el => {
+        const pos = el.selectionStart; render();
         const next = $('#promSearchInput'); if (next) { next.focus(); next.setSelectionRange(pos, pos); }
       });
 
       // Craft Explorer
       $$('[data-craft-symptom]').forEach(b => b.addEventListener('click', () => { state.craftSymptom = b.dataset.craftSymptom; render(); }));
       $('#craftCategorySelect')?.addEventListener('change', e => { state.craftCategory = e.target.value; render(); });
-      $('#craftSearchInput')?.addEventListener('input', e => {
-        state.craftSearch = e.target.value; const pos = e.target.selectionStart; render();
+      bindImeInput($('#craftSearchInput'), v => { state.craftSearch = v; }, el => {
+        const pos = el.selectionStart; render();
         const next = $('#craftSearchInput'); if (next) { next.focus(); next.setSelectionRange(pos, pos); }
       });
       $('#btnClearCraftFilters')?.addEventListener('click', () => { state.craftSymptom = 'ALL'; state.craftCategory = 'ALL'; state.craftSearch = ''; render(); });
 
       // Blind Review & 6-dim Scorecard
+      $$('[data-blind-winner]').forEach(b => b.addEventListener('click', () => {
+        state.blindWinner = state.blindWinner === b.dataset.blindWinner ? '' : b.dataset.blindWinner;
+        render();
+      }));
       $('#btnToggleBlind')?.addEventListener('click', () => {
         if (!state.blindMasked) {
           state.blindMasked = true;
@@ -2679,18 +3537,31 @@
         }
         render();
       });
-      $$('[data-draft-key]').forEach(ta => ta.addEventListener('input', e => {
-        const key = ta.dataset.draftKey;
-        if (key === 'A') state.reviewDraftA = e.target.value;
-        else state.reviewDraftB = e.target.value;
-        const pos = e.target.selectionStart;
-        render();
-        const next = document.querySelector(`[data-draft-key="${key}"]`);
-        if (next) { next.focus(); next.setSelectionRange(pos, pos); }
-      }));
+      $$('[data-draft-slot]').forEach(ta => bindImeInput(ta, val => {
+        const slot = ta.dataset.draftSlot;
+        const actualKey = slot === 'left' ? (state.blindSwapped ? 'B' : 'A') : (state.blindSwapped ? 'A' : 'B');
+        if (actualKey === 'A') state.reviewDraftA = val;
+        else state.reviewDraftB = val;
+        const qa = inspectChapter(val, state.qaRhythm);
+        const aiHits = qa.hints.filter(h => h.type === 'ai_cliche' || h.type === 'pseudo_hook' || h.type === 'omniscient' || h.type === 'rhythm_flatness').length;
+        const metricsEl = $(`[data-pane-metrics="${slot}"]`);
+        if (metricsEl) {
+          metricsEl.textContent = `纯汉字 ${fmtNum(qa.han)} · 番茄约 ${fmtNum(qa.fanqie)} · 对话 ${qa.quoted_pct.toFixed(1)}% · 叹号 ${qa.excl_per_1k.toFixed(1)}/千字`;
+        }
+        const summaryEl = $(`[data-pane-summary="${slot}"]`);
+        if (summaryEl) {
+          summaryEl.innerHTML = `机械复核摘要：<span class="${qa.hard.length ? 'status-danger' : 'status-ok'}">${qa.hard.length} 硬阻断</span> · <span class="${aiHits ? 'status-warn' : 'status-ok'}">${aiHits} 处 AI 腔/伪钩子/全知线索</span> · <span class="${qa.hints.length ? 'status-warn' : 'status-muted'}">总线索 ${qa.hints.length} 项</span>`;
+        }
+      }, null));
       $$('[data-score-key]').forEach(rng => rng.addEventListener('input', e => {
-        state.scores[rng.dataset.scoreKey] = parseFloat(e.target.value);
-        render();
+        const v = parseFloat(e.target.value);
+        state.scores[rng.dataset.scoreKey] = v;
+        const valEl = rng.parentElement?.querySelector('.num-col');
+        if (valEl) {
+          valEl.textContent = v.toFixed(1);
+          valEl.className = `num-col tabular ${v < 8.7 ? 'status-warn' : 'status-ok'}`;
+        }
+        updateReviewNoticeInPlace();
       }));
       $$('[data-veto-key]').forEach(cb => cb.addEventListener('change', () => {
         state.vetoGates[cb.dataset.vetoKey] = cb.checked;
@@ -2702,10 +3573,15 @@
         const vals = Object.values(state.scores);
         const avg = (vals.reduce((a, b) => a + b, 0) / vals.length).toFixed(2);
         const vetoOk = Object.values(state.vetoGates).every(Boolean);
+        let winnerText = '未判胜';
+        if (state.blindWinner === 'tie') winnerText = '平局（各取所长）';
+        else if (state.blindWinner === 'A') winnerText = '候选稿 A（初稿样本）';
+        else if (state.blindWinner === 'B') winnerText = '候选稿 B（结构重修稿）';
         const md = [
           '# 审稿诊断与双稿盲评评分卡',
           '',
           `- 评审范围：${state.reviewScope}`,
+          `- 盲评状态：${state.blindMasked ? '盲评未揭晓（导出已自动映射回实际来源）' : '明牌对照'} · 判胜结论：${winnerText}`,
           `- 连续性一票否决核验：${vetoOk ? '全部通过' : '未通过（存在硬伤阻断）'}`,
           `- 六维均分：${avg} / 10.0`,
           '',
@@ -2726,37 +3602,53 @@
       });
     }
 
-    // Static global listeners
-    $$('.nav-item').forEach(btn => btn.addEventListener('click', () => {
-      state.view = btn.dataset.view;
-      $('#sidebar').classList.remove('mobile-open');
-      render();
-    }));
-    $('#btnMenuToggle').addEventListener('click', () => $('#sidebar').classList.toggle('mobile-open'));
-    $('#btnLoadFolder').addEventListener('click', () => { $('#dirInput').value = ''; $('#dirInput').click(); });
-    $('#dirInput').addEventListener('change', e => { if (e.target.files?.length) handleDirectoryImport(e.target.files); });
-    $('#btnImportJson').addEventListener('click', () => { $('#jsonInput').value = ''; $('#jsonInput').click(); });
-    $('#jsonInput').addEventListener('change', e => { if (e.target.files?.[0]) handleJsonImport(e.target.files[0]); });
-    $('#btnResetDemo').addEventListener('click', () => {
-      state.workspace = createDemoWorkspace();
-      state.qaRhythm = 'fast';
-      state.selectedVolIdx = 0;
+    if (typeof globalThis !== 'undefined') {
+      globalThis.__FANQIE_STUDIO_ENGINE__ = {
+        splitTitle,
+        inspectChapter,
+        analyzeSeams,
+        parseLockedVoiceRules,
+        analyzeVoiceDrift,
+        analyzeStyleDrift,
+        createDemoWorkspace,
+        parseBookYaml
+      };
+    }
+
+    if (typeof document !== 'undefined' && document.querySelector && document.querySelector('#mainViewport')) {
+      // Static global listeners
+      $$('.nav-item').forEach(btn => btn.addEventListener('click', () => {
+        state.view = btn.dataset.view;
+        $('#sidebar').classList.remove('mobile-open');
+        render();
+      }));
+      $('#btnMenuToggle').addEventListener('click', () => $('#sidebar').classList.toggle('mobile-open'));
+      $('#btnLoadFolder').addEventListener('click', () => { $('#dirInput').value = ''; $('#dirInput').click(); });
+      $('#dirInput').addEventListener('change', e => { if (e.target.files?.length) handleDirectoryImport(e.target.files); });
+      $('#btnImportJson').addEventListener('click', () => { $('#jsonInput').value = ''; $('#jsonInput').click(); });
+      $('#jsonInput').addEventListener('change', e => { if (e.target.files?.[0]) handleJsonImport(e.target.files[0]); });
+      $('#btnResetDemo').addEventListener('click', () => {
+        state.workspace = createDemoWorkspace();
+        state.qaRhythm = 'fast';
+        state.selectedVolIdx = 0;
+        if (state.chartMetric === 'style' && !state.workspace.style_drift?.available) state.chartMetric = 'words';
+        updateSidebarMeta();
+        render();
+        showToast('已切回内置示范书稿《死炉开锋》');
+      });
+      $('#btnCloseDrawer').addEventListener('click', closeChapterDrawer);
+      $('#drawerBackdrop').addEventListener('click', closeChapterDrawer);
+      document.addEventListener('keydown', e => { if (e.key === 'Escape' && state.drawerChapter) closeChapterDrawer(); });
+      $('#drawerIssues').addEventListener('click', e => {
+        const btn = e.target.closest('[data-jump-line]');
+        if (!btn || !btn.dataset.jumpLine) return;
+        const target = document.getElementById(`prose-line-${btn.dataset.jumpLine}`);
+        if (target) target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      });
+
       updateSidebarMeta();
       render();
-      showToast('已切回内置示范书稿《死炉开锋》');
-    });
-    $('#btnCloseDrawer').addEventListener('click', closeChapterDrawer);
-    $('#drawerBackdrop').addEventListener('click', closeChapterDrawer);
-    document.addEventListener('keydown', e => { if (e.key === 'Escape' && state.drawerChapter) closeChapterDrawer(); });
-    $('#drawerIssues').addEventListener('click', e => {
-      const btn = e.target.closest('[data-jump-line]');
-      if (!btn || !btn.dataset.jumpLine) return;
-      const target = document.getElementById(`prose-line-${btn.dataset.jumpLine}`);
-      if (target) target.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    });
-
-    updateSidebarMeta();
-    render();
+    }
   })();
   </script>
 </body>
