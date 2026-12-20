@@ -1,5 +1,7 @@
 # 番茄小说工作室（Fanqie Novel Studio · v2.1.0）
 
+[![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](LICENSE)
+
 专业中文网文创作、长篇精修与编辑工作台，面向番茄小说生态（擅长快爽，同时完整支持稳推、慢燃、叠档与多视角长篇）。项目由 **渐进式披露 AI Agent Skill 知识库**、**零依赖 Python CLI 机械门禁工具**、**17 份按需创作模板** 与 **零依赖单文件 HTML 可视化编辑台** 四部分构成。
 
 ---
@@ -74,3 +76,9 @@ python3 scripts/novel.py -C 我的小说 report --out 导出/workbench-report.js
 ```bash
 python3 -m unittest discover -s tests -v
 ```
+
+---
+
+## 许可证
+
+本项目自 2026-12-20 起按 [MIT + NO CLAUDE License（MITNC-1.0）](LICENSE) 提供。该许可证属于 **source-available（源代码可用）** 许可证，而非 OSI 认可的开源许可证；此前已发布的版本仍按其发布时随附的许可证提供。相关内容与引用来源见 [NOTICE.md](NOTICE.md)。

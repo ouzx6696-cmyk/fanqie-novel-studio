@@ -2,6 +2,7 @@
 name: fanqie-novel-studio
 description: 专业中文网文创作与编辑，面向番茄小说（擅长快爽，也支持稳推、慢燃、叠档与不同视角）。用于脑洞、立项、书名简介、人物设定、卷幕章三级大纲、黄金三章、正文创作与续写、审稿润色、去AI腔、双稿盲评、拆书、合章、长篇精修，以及接管已有小说、维护创作记忆、稿件整理和发布准备。
 compatibility: "Optional CLI helpers require Python 3.10+ (stdlib only); optional visual workbench requires a modern browser."
+license: LicenseRef-MITNC-1.0
 metadata:
   version: "2.1.0"
 ---
